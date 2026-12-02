@@ -1,0 +1,542 @@
+:root {
+  --bg: #0b0d17;
+  --bg-raised: #161a2b;
+  --bg-hover: #20253b;
+  --text: #f4f5fb;
+  --muted: #a3a8c3;
+  --accent: #f5b942;
+  --accent-ink: #1a1300;
+  --violet: #7c5cff;
+  --danger: #ff6b6b;
+  --ok: #46d39a;
+  --radius: 8px;
+  --gutter: clamp(16px, 4vw, 60px);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+body.modal-open {
+  overflow: hidden;
+}
+
+a {
+  color: inherit;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.skip-link {
+  position: absolute;
+  left: -999px;
+  top: 8px;
+  z-index: 100;
+  background: var(--accent);
+  color: var(--accent-ink);
+  padding: 8px 12px;
+}
+
+.skip-link:focus {
+  left: 8px;
+}
+
+.logo {
+  height: 32px;
+  width: auto;
+  display: block;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* Buttons ------------------------------------------------------------------ */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 9px 18px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background 0.2s,
+    transform 0.15s,
+    opacity 0.2s;
+}
+
+.btn:active {
+  transform: scale(0.97);
+}
+
+.btn-lg {
+  padding: 12px 26px;
+  font-size: 1.1rem;
+}
+
+.btn-block {
+  width: 100%;
+  padding: 14px;
+}
+
+.btn-accent {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.btn-accent:hover {
+  background: #ffc960;
+}
+
+.btn-light {
+  background: #fff;
+  color: #000;
+}
+
+.btn-light:hover {
+  background: rgb(255 255 255 / 0.8);
+}
+
+.btn-glass {
+  background: rgb(120 126 160 / 0.45);
+  color: #fff;
+}
+
+.btn-glass:hover {
+  background: rgb(120 126 160 / 0.3);
+}
+
+.btn-outline {
+  background: transparent;
+  border-color: rgb(255 255 255 / 0.5);
+  color: var(--text);
+}
+
+.btn-outline:hover {
+  border-color: #fff;
+  background: rgb(255 255 255 / 0.08);
+}
+
+.btn-danger {
+  background: transparent;
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.round-btn {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid rgb(255 255 255 / 0.6);
+  background: rgb(20 22 34 / 0.6);
+  color: #fff;
+  display: inline-grid;
+  place-items: center;
+  font-size: 1rem;
+  transition:
+    border-color 0.2s,
+    background 0.2s;
+}
+
+.round-btn:hover {
+  border-color: #fff;
+}
+
+.round-btn.play {
+  background: #fff;
+  color: #000;
+  border-color: #fff;
+}
+
+.round-btn.on {
+  background: var(--violet);
+  border-color: var(--violet);
+}
+
+.icon-btn {
+  background: none;
+  border: 0;
+  padding: 6px;
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+/* Forms -------------------------------------------------------------------- */
+
+.float-field {
+  position: relative;
+  display: block;
+  flex: 1;
+}
+
+.float-field input {
+  width: 100%;
+  padding: 24px 16px 8px;
+  border-radius: 6px;
+  border: 1px solid rgb(255 255 255 / 0.35);
+  background: rgb(11 13 23 / 0.7);
+  font-size: 1rem;
+}
+
+.float-field input.has-error,
+.invalid .float-field input {
+  border-color: var(--danger);
+}
+
+.float-field span {
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+  transition: all 0.15s var(--ease);
+}
+
+.float-field input:focus + span,
+.float-field input:not(:placeholder-shown) + span {
+  top: 14px;
+  font-size: 0.75rem;
+}
+
+.field-error {
+  color: var(--danger);
+  font-size: 0.85rem;
+  margin: 6px 0 0;
+  min-height: 1em;
+}
+
+.form-banner {
+  background: #ffb86b;
+  color: #2a1600;
+  padding: 12px 16px;
+  border-radius: 6px;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+select {
+  background: var(--bg);
+  border: 1px solid rgb(255 255 255 / 0.4);
+  border-radius: 4px;
+  padding: 6px 10px;
+}
+
+/* Badges ------------------------------------------------------------------- */
+
+.rating-box {
+  border: 1px solid rgb(255 255 255 / 0.5);
+  padding: 0 6px;
+  font-size: 0.8rem;
+  border-radius: 3px;
+}
+
+.match {
+  color: var(--ok);
+  font-weight: 700;
+}
+
+.hd {
+  border: 1px solid rgb(255 255 255 / 0.5);
+  font-size: 0.65rem;
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+#toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translate(-50%, 120px);
+  background: var(--bg-raised);
+  border: 1px solid var(--violet);
+  padding: 12px 20px;
+  border-radius: var(--radius);
+  z-index: 200;
+  pointer-events: none;
+  transition: transform 0.3s var(--ease);
+}
+
+#toast.show {
+  transform: translate(-50%, 0);
+}
+
+/* Auth, profiles, account ------------------------------------------------- */
+
+.auth-page,
+.profiles-page {
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 20% 10%, rgb(124 92 255 / 0.35), transparent 50%),
+    radial-gradient(circle at 80% 90%, rgb(245 185 66 / 0.2), transparent 50%),
+    var(--bg);
+}
+
+.auth-header {
+  padding: 24px var(--gutter);
+}
+
+.auth-card {
+  max-width: 460px;
+  margin: 24px auto 60px;
+  padding: 48px clamp(20px, 6vw, 64px);
+  background: rgb(11 13 23 / 0.8);
+  border-radius: var(--radius);
+}
+
+.auth-card h1 {
+  margin-top: 0;
+}
+
+.auth-form {
+  display: grid;
+  gap: 8px;
+}
+
+.step {
+  color: var(--muted);
+  text-transform: uppercase;
+  font-size: 0.8rem;
+  letter-spacing: 1px;
+}
+
+.plan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.plan-card {
+  display: grid;
+  gap: 4px;
+  padding: 16px;
+  border-radius: var(--radius);
+  border: 2px solid rgb(255 255 255 / 0.2);
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.plan-card input {
+  position: absolute;
+  opacity: 0;
+}
+
+.plan-card:has(input:checked) {
+  border-color: var(--accent);
+  background: rgb(245 185 66 / 0.08);
+}
+
+.plan-card:has(input:focus-visible) {
+  outline: 3px solid var(--accent);
+}
+
+.plan-name {
+  color: var(--text);
+  font-weight: 800;
+  font-size: 1.1rem;
+}
+
+.plan-price {
+  color: var(--accent);
+}
+
+.profiles-main {
+  text-align: center;
+  padding: 6vh var(--gutter);
+}
+
+.profiles-main h1 {
+  font-size: clamp(1.8rem, 4vw, 3.2rem);
+  font-weight: 600;
+}
+
+.profile-list {
+  list-style: none;
+  padding: 0;
+  margin: 32px 0 48px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: clamp(12px, 2vw, 28px);
+  justify-content: center;
+}
+
+.profile-tile {
+  background: none;
+  border: 0;
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  color: var(--muted);
+}
+
+.profile-avatar {
+  position: relative;
+  display: block;
+  width: clamp(84px, 11vw, 140px);
+  aspect-ratio: 1;
+  border-radius: 10px;
+  border: 3px solid transparent;
+  overflow: hidden;
+  transition: border-color 0.2s;
+}
+
+.profile-avatar svg {
+  width: 100%;
+  height: 100%;
+}
+
+.profile-tile:hover .profile-avatar,
+.profile-tile:focus-visible .profile-avatar {
+  border-color: #fff;
+}
+
+.profile-tile:hover {
+  color: #fff;
+}
+
+.add-avatar {
+  display: grid;
+  place-items: center;
+  font-size: 3rem;
+  border: 3px dashed rgb(255 255 255 / 0.3);
+}
+
+.edit-badge {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 2rem;
+  background: rgb(0 0 0 / 0.55);
+}
+
+.profile-dialog,
+dialog {
+  color: var(--text);
+}
+
+.profile-dialog {
+  background: var(--bg-raised);
+  border: 0;
+  border-radius: var(--radius);
+  width: min(420px, 92vw);
+  padding: 28px;
+}
+
+.profile-dialog::backdrop,
+.title-modal::backdrop {
+  background: rgb(0 0 0 / 0.7);
+}
+
+.profile-form {
+  display: grid;
+  gap: 12px;
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.account-page {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 100px var(--gutter) 60px;
+}
+
+.help-page {
+  padding-top: 40px;
+}
+
+.account-card {
+  background: var(--bg-raised);
+  border-radius: var(--radius);
+  padding: 20px 24px;
+  margin-bottom: 18px;
+}
+
+.account-card h2 {
+  margin-top: 0;
+  font-size: 1.1rem;
+  color: var(--muted);
+}
+
+.account-profiles,
+.activity {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.account-profiles li,
+.activity li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.account-profiles li {
+  justify-content: flex-start;
+}
+
+.not-found {
+  min-height: 100vh;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  padding: var(--gutter);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
