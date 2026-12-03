@@ -32,6 +32,46 @@ QUIRKS = ["parle beaucoup avec les mains", "fait souvent des jeux de mots", "est
           "est très curieux des nouveaux venus", "est un peu méfiant", "rit facilement",
           "est d'humeur sarcastique", "raconte des anecdotes sur le quartier", "est timide au premier abord"]
 
+ORIGINS = ["Valmont même", "Marseille", "Lille", "Lyon", "Bordeaux", "la Bretagne", "Alger", "Dakar", "Lisbonne",
+           "Naples", "Hanoï", "Casablanca", "Bamako", "un petit village du Jura", "Toulouse", "Strasbourg",
+           "Port-au-Prince", "Varsovie", "Tunis", "Montréal", "la Réunion", "Kinshasa", "Nantes", "Grenoble"]
+LIFE_EVENTS = ["a perdu son père il y a deux ans", "vient de divorcer", "s'est installé ici il y a six mois",
+               "a gagné un petit tournoi local l'an dernier", "a fait le tour du monde à vingt ans",
+               "a ouvert puis fermé un restaurant", "élève seul(e) ses enfants", "s'occupe de sa mère malade",
+               "a grandi dans ce quartier et n'en est jamais parti", "a changé de métier à quarante ans",
+               "a été champion de natation au lycée", "a failli devenir comédien", "vient de devenir grand-parent",
+               "a passé dix ans à l'étranger", "a un chien nommé Biscotte"]
+SPEECH = [
+    ("familier", "parle de façon familière et détendue, avec des expressions de tous les jours"),
+    ("soutenu", "s'exprime avec soin, un vocabulaire précis et un ton poli"),
+    ("argot", "parle avec de l'argot de quartier et quelques mots de verlan"),
+    ("chaleureux", "parle avec chaleur et beaucoup d'empathie, appelle souvent les gens « mon grand » ou « ma belle »"),
+    ("sec", "répond court, sans fioritures, parfois cassant"),
+    ("bavard", "fait de longues phrases, digresse et raconte des anecdotes"),
+    ("ironique", "manie l'ironie et l'humour pince-sans-rire"),
+    ("timide", "hésite, cherche ses mots, s'excuse souvent"),
+]
+CATCHPHRASES = {
+    "familier": ["Bref.", "C'est comme ça.", "Tranquille.", "Franchement…"],
+    "soutenu": ["Voyez-vous,", "Je dois dire que", "Fort bien.", "En effet."],
+    "argot": ["Wesh,", "Ma parole !", "C'est chaud.", "Grave."],
+    "chaleureux": ["Mon grand,", "Ah, la vie !", "Prends soin de toi.", "Tu sais,"],
+    "sec": ["Bon.", "Voilà.", "Et alors ?", "C'est tout."],
+    "bavard": ["Alors écoute bien :", "D'ailleurs,", "Ça me rappelle une histoire…", "Bon, je m'égare."],
+    "ironique": ["Quelle surprise.", "Évidemment.", "Formidable…", "Sans blague."],
+    "timide": ["Euh…", "Pardon,", "Enfin, je crois.", "Si ça ne vous dérange pas…"],
+}
+FOODS = ["les crêpes", "le couscous", "les sushis", "la raclette", "les pâtes à la carbonara", "le poulet yassa",
+         "le pho", "les tacos", "la ratatouille", "les pastéis de nata", "la pizza", "le mafé", "les gaufres"]
+FEARS = ["les chiens", "le noir", "la solitude", "perdre son travail", "les hôpitaux", "l'avion", "la foule",
+         "vieillir", "les araignées", "décevoir sa famille"]
+SECRETS = ["écrit des poèmes en cachette", "a une dette de jeu", "rêve de quitter son travail", "a un faible pour un(e) voisin(e)",
+           "chante sous la douche à tue-tête", "n'a jamais appris à nager", "garde une lettre jamais envoyée",
+           "a menti sur son CV", "joue au loto chaque semaine en secret"]
+OPINIONS = ["trouve que le quartier change trop vite", "adore l'ambiance du quartier", "trouve que la police est trop présente",
+            "trouve que la police n'est jamais là quand il faut", "regrette les anciens commerces", "pense que le parc est le cœur du quartier",
+            "se plaint du bruit des voitures", "trouve les gens d'ici trop curieux"]
+
 JOB_TITLES = {
     "shop": ["caissier", "gérant de supérette"], "cafe": ["serveur", "barista"],
     "bar": ["barman", "serveur"], "office": ["comptable", "développeur", "assistant de direction",
@@ -100,6 +140,19 @@ class NPC:
     last_update: float = 0.0          # temps réel de la dernière mise à jour
     hits: int = 0
     wander_until: float = 0.0
+    profile: dict = field(default_factory=dict)
+    emotion: str = "neutre"           # neutre, joyeux, triste, en colère, effrayé, surpris, méfiant, gêné, amusé
+    emotion_intensity: float = 0.0
+    emotion_until: float = 0.0        # minute de jeu
+    ipos: tuple = (0.0, 0.0, 0.0, "stand")   # position dans l'intérieur : x, y, cap, posture
+    follow: str | None = None         # suit un joueur (invitation)
+    follow_until: float = 0.0
+    busy_until: float = 0.0           # temps réel : occupé (dispute, conversation entre PNJ)
+    partner: str | None = None        # interlocuteur d'une conversation entre PNJ
+    pose: str = ""                    # posture de rue (assis sur un banc, au téléphone, en train de courir…)
+    in_vehicle: str | None = None     # policier transporté par une voiture
+    respond: str | None = None        # police : incident auquel il se rend
+    bench: int | None = None          # banc occupé dans le parc
 
     @property
     def name(self) -> str:
@@ -125,12 +178,29 @@ class NPC:
             return "un peu à cran"
         return "de mauvaise humeur"
 
+    def feel(self, emotion: str, intensity: float, now: float, minutes: float = 30.0) -> None:
+        """Déclenche une émotion (gardée si une émotion plus forte est en cours)."""
+        if now < self.emotion_until and intensity < self.emotion_intensity and emotion != self.emotion:
+            return
+        self.emotion = emotion
+        self.emotion_intensity = max(0.0, min(1.0, intensity))
+        self.emotion_until = now + minutes * (0.5 + intensity)
+        delta = {"joyeux": 0.25, "amusé": 0.15, "triste": -0.25, "en colère": -0.3, "effrayé": -0.35,
+                 "méfiant": -0.1, "gêné": -0.05, "surpris": 0.0}.get(emotion, 0.0)
+        self.mood_bias += delta * self.emotion_intensity
+
+    def current_emotion(self, now: float) -> str:
+        if now >= self.emotion_until:
+            self.emotion, self.emotion_intensity = "neutre", 0.0
+        return self.emotion
+
     def to_state(self) -> dict:
         return {
             "id": self.id, "money": self.money, "needs": self.needs, "memory": self.memory.to_dict(),
             "pos": list(self.pos), "inside": self.inside, "activity": self.activity, "target": self.target,
             "until": self.until, "path": [list(p) for p in self.path], "injured_until": self.injured_until,
             "worked_today": self.worked_today, "last_paid_day": self.last_paid_day, "mood_bias": self.mood_bias,
+            "emotion": [self.emotion, self.emotion_intensity, self.emotion_until], "ipos": list(self.ipos),
         }
 
     def load_state(self, d: dict) -> None:
@@ -147,6 +217,14 @@ class NPC:
         self.worked_today = d["worked_today"]
         self.last_paid_day = d["last_paid_day"]
         self.mood_bias = d["mood_bias"]
+        self.emotion, self.emotion_intensity, self.emotion_until = d.get("emotion", ["neutre", 0.0, 0.0])
+        self.ipos = tuple(d.get("ipos", (0.0, 0.0, 0.0, "stand")))
+        self.follow = None
+        self.partner = None
+        self.in_vehicle = None
+        self.respond = None
+        self.bench = None
+        self.pose = ""
 
 
 def generate_population(city, count: int, rng: random.Random) -> list[NPC]:
@@ -222,5 +300,52 @@ def generate_population(city, count: int, rng: random.Random) -> list[NPC]:
                      "social": rng.uniform(30, 90), "fun": rng.uniform(30, 90)}
         npc.pos = home.door
         npc.inside = home.id
+        npc.profile = generate_profile(npc, rng)
         npcs.append(npc)
     return npcs
+
+
+def generate_profile(npc: NPC, rng: random.Random) -> dict:
+    """Personnalité unique : histoire, façon de parler, goûts, peurs, secrets, voix."""
+    t = npc.traits
+    styles = [s for s in SPEECH]
+    weights = []
+    for key, _ in styles:
+        w = 1.0
+        if key == "soutenu":
+            w += (npc.age > 50) * 1.5 + t["conscientiousness"]
+        if key == "argot":
+            w += (npc.age < 30) * 2.0 - (npc.age > 45) * 0.9
+        if key == "chaleureux":
+            w += t["agreeableness"] * 2
+        if key == "sec":
+            w += (1 - t["agreeableness"]) * 2
+        if key == "bavard":
+            w += t["extraversion"] * 2
+        if key == "timide":
+            w += (1 - t["extraversion"]) * 1.5 + t["neuroticism"]
+        if key == "ironique":
+            w += t["openness"]
+        weights.append(max(0.05, w))
+    style, style_desc = rng.choices(styles, weights)[0]
+    origin = rng.choice(ORIGINS)
+    event = rng.choice(LIFE_EVENTS)
+    family = rng.choice(["vit seul(e)", "vit en couple", "vit avec ses enfants", "vit en colocation", "vit avec ses parents"]
+                        if npc.age < 30 else ["vit seul(e)", "vit en couple", "vit avec ses enfants", "est veuf/veuve"])
+    return {
+        "origin": origin,
+        "backstory": f"Originaire de {origin}, {npc.first} {event}. {npc.first} {family}.",
+        "speech_style": style,
+        "speech_desc": style_desc,
+        "catchphrase": rng.choice(CATCHPHRASES[style]),
+        "likes": rng.choice(FOODS),
+        "dislikes": rng.choice([f for f in FOODS]),
+        "fear": rng.choice(FEARS),
+        "secret": rng.choice(SECRETS),
+        "opinion": rng.choice(OPINIONS),
+        # voix : identifiant de locuteur (modèles multi-voix) et débit propres à chaque habitant
+        "voice_seed": rng.randrange(1_000_000),
+        "voice_rate": round(rng.uniform(0.88, 1.12) * (1.06 if t["extraversion"] > 0.65 else 1.0) * (0.94 if npc.age > 65 else 1.0), 3),
+        "voice_pitch": round(rng.uniform(0.94, 1.06), 3),
+    }
+

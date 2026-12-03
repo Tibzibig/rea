@@ -44,6 +44,8 @@ ACTIVITY_LABELS = {
     "socialize": "voit du monde", "stroll": "se promène", "relax": "se repose chez soi",
     "patrol": "patrouille", "commute": "se déplace", "idle": "flâne", "flee": "s'enfuit",
     "chase": "poursuit un suspect", "talk": "discute", "injured": "est blessé", "clinic": "se fait soigner",
+    "jog": "fait son jogging", "bench": "se repose sur un banc", "follow": "vous accompagne",
+    "argue": "se dispute", "respond": "intervient sur une dispute",
 }
 
 
@@ -100,6 +102,11 @@ def choose_activity(npc: NPC, world, rng: random.Random) -> tuple[str, str | Non
         add(soc * 0.6 + (100 - n["fun"]) * 0.4 + t["openness"] * 15, "stroll", park.id, rng.uniform(30, 80))
         if cafe and is_open("cafe", hour) and npc.money > 10:
             add(soc * 0.8, "socialize", cafe.id, rng.uniform(30, 70))
+        if npc.age < 55 and n["energy"] > 50 and in_window(hour, 6, 21):
+            sporty = (in_window(hour, 6, 9) or in_window(hour, 18, 21)) * 15
+            add((100 - n["fun"]) * 0.3 + t["conscientiousness"] * 15 + sporty - 8, "jog", park.id, rng.uniform(20, 40))
+        if npc.age > 45 or t["extraversion"] < 0.4:
+            add(soc * 0.45 + (100 - n["energy"]) * 0.2 + 4, "bench", park.id, rng.uniform(20, 60))
 
     add(28 + t["neuroticism"] * 10 - t["extraversion"] * 10, "relax", npc.home, rng.uniform(40, 120))
 

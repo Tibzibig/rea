@@ -27,6 +27,7 @@ from . import chatter
 from .brain import ACTIVITY_LABELS, choose_activity, is_open
 from .city import City, place_at
 from .clock import GameClock
+from .life import LifeMixin
 from .memory import Memory
 from .npc import NPC, generate_population
 from .relations import RelationGraph
@@ -53,6 +54,25 @@ class Player:
     waypoint_label: str = ""
     deliveries: int = 0
     arrests: int = 0
+    # --- V2 : intérieurs, logement, métier
+    inside: str | None = None
+    ipos: tuple[float, float] = (0.0, 0.0)
+    iheading: float = 0.0
+    energy: float = 85.0
+    home: str | None = None
+    rent_until_day: int = -1
+    groceries: int = 0
+    outfit: int = 0
+    job: str | None = None
+    job_building: str | None = None
+    on_shift: bool = False
+    shift_started: float = 0.0
+    shift_served: int = 0
+    shift_missed: int = 0
+    shift_mistakes: int = 0
+    warnings: int = 0
+    orders: list = field(default_factory=list)
+    earned_today: float = 0.0
 
 
 @dataclass
@@ -63,7 +83,7 @@ class Event:
     data: dict = field(default_factory=dict)
 
 
-class WorldSim:
+class WorldSim(LifeMixin):
     def __init__(self, cfg: SimConfig | None = None):
         self.cfg = cfg or SimConfig()
         self.rng = random.Random(self.cfg.seed)
@@ -86,6 +106,7 @@ class WorldSim:
         self.near: list[NPC] = []
         self.far: list[NPC] = []
         self.stats = {"decisions": 0, "updates": 0, "gossip": 0}
+        self._init_life()
         self._init_social_network()
         self._recompute_tiers()
         for npc in self.npcs:          # chaque PNJ démarre sa journée
@@ -196,8 +217,14 @@ class WorldSim:
 
     def _cmd_start_talk(self, player: Player, npc_id: str) -> bool:
         npc = self.by_id[npc_id]
-        if npc.inside or npc.talking_to or npc.activity == "sleep" or npc.fleeing_until > self.real_time:
+        if (not self.same_space(player, npc) or npc.talking_to or npc.activity == "sleep"
+                or npc.fleeing_until > self.real_time or npc.chase or npc.respond):
             return False
+        if npc.partner:                  # le joueur interrompt une conversation entre habitants
+            other = self.by_id.get(npc.partner)
+            npc.partner, npc.busy_until = None, 0.0
+            if other and other.partner == npc.id:
+                other.partner, other.busy_until = None, 0.0
         rel = self.relations.get(npc.id, player.id)
         if rel and rel.affinity < -55 and npc.traits["agreeableness"] < 0.6:
             self.say(npc, chatter.pick(self.rng, chatter.TO_PLAYER_BAD, p=self.known_name(npc, player) or "toi"))
@@ -222,8 +249,10 @@ class WorldSim:
         b = self.city.buildings[building_id]
         h = self.clock.hour
         opts: list[tuple[str, str]] = []
+        life = self._life_menu(player, b)
         if b.kind in ("shop", "cafe", "bar", "depot", "clinic", "garage") and not is_open(b.kind, h):
-            return [("closed", f"{b.name} est fermé à cette heure-ci.")]
+            return life or [("closed", f"{b.name} est fermé à cette heure-ci.")]
+        opts += life
         if b.kind == "shop":
             opts += [("buy_sandwich", "Acheter un sandwich (6 €)"), ("buy_groceries", "Faire des courses (25 €)")]
         elif b.kind == "cafe":
@@ -246,6 +275,9 @@ class WorldSim:
 
     def _cmd_building_action(self, player: Player, building_id: str, action: str) -> str:
         b = self.city.buildings[building_id]
+        res = self._life_action(player, b, action)
+        if res is not None:
+            return res
         prices = {"buy_sandwich": (6, 35), "buy_groceries": (25, 60), "buy_coffee": (5, 15), "buy_drink": (8, 5)}
         if action in prices:
             price, food = prices[action]
@@ -254,6 +286,8 @@ class WorldSim:
             player.money -= price
             self.cash[b.id] = self.cash.get(b.id, 0) + price
             player.hunger = max(0.0, player.hunger - food)
+            if action == "buy_groceries":
+                player.groceries += 3
             for staff in self.staff_present(b):
                 self.relations.adjust(staff.id, player.id, affinity=1, familiarity=2)
                 staff.memory.add(Memory(self.clock.minutes, "event", player.id,
@@ -356,6 +390,9 @@ class WorldSim:
         obstacles += [n.pos for n in self.active if not n.inside]
         self.traffic.update(real_dt, obstacles)
         self._update_players(real_dt)
+        self._police_cars_tick(real_dt)
+        self._incidents_tick()
+        self._convos_tick()
         self._social_timer += real_dt * self.clock.time_scale / 60
         if self._social_timer >= 3.0:
             self._social_timer = 0.0
@@ -384,35 +421,56 @@ class WorldSim:
         self.active, self.near, self.far = active, near, far
 
     # ------------------------------------------------------------------ PNJ
-    def _update_npc(self, npc: NPC) -> None:
+    def _update_npc(self, npc: NPC, max_dt: float = 5.0) -> None:
         dt = self.real_time - npc.last_update
         npc.last_update = self.real_time
         if dt <= 0:
             return
-        dt = min(dt, 5.0)
+        dt = min(dt, max_dt)
         gdt = dt * self.clock.time_scale / 60.0
         self.stats["updates"] += 1
         self._needs(npc, gdt)
         if npc.talking_to:
             p = self.players.get(npc.talking_to)
-            if p and math.dist(p.pos, npc.pos) < 6:
-                npc.heading = math.atan2(p.pos[1] - npc.pos[1], p.pos[0] - npc.pos[0])
+            if p and self.space_dist(p, npc) < 6:
+                if npc.inside:
+                    x, y, _h, pose = npc.ipos
+                    npc.ipos = (x, y, math.atan2(p.ipos[1] - y, p.ipos[0] - x), pose)
+                else:
+                    npc.heading = math.atan2(p.pos[1] - npc.pos[1], p.pos[0] - npc.pos[0])
                 npc.moving = False
                 return
             npc.talking_to = None
         if npc.chase:
             self._police_chase(npc, dt)
             return
+        if npc.respond:
+            self._respond(npc, dt)
+            return
+        if npc.follow:
+            self._follow(npc, dt)
+            return
+        if npc.partner and npc.busy_until > self.real_time:
+            other = self.by_id.get(npc.partner)
+            if other and not npc.inside:
+                npc.heading = math.atan2(other.pos[1] - npc.pos[1], other.pos[0] - npc.pos[0])
+            elif other and npc.inside:
+                x, y, _h, pose = npc.ipos
+                npc.ipos = (x, y, math.atan2(other.ipos[1] - y, other.ipos[0] - x), pose)
+            npc.moving = False
+            return
+        if npc.partner:
+            npc.partner = None
         if npc.fleeing_until > self.real_time and not npc.inside:
             self._flee(npc, dt)
             return
         if npc.path:
-            self._walk(npc, npc.speed * dt)
+            self._walk(npc, npc.speed * dt * (2.0 if npc.activity == "jog" and npc.until != math.inf else 1.0))
             if not npc.path and npc.until == math.inf:   # fin d'un trajet (pas d'un pas de promenade)
                 self._arrive(npc)
             return
         npc.moving = False
-        if npc.activity in ("stroll", "patrol") and not npc.inside and self.clock.minutes < npc.until:
+        if npc.activity in ("stroll", "patrol", "jog", "bench") and not npc.inside and self.clock.minutes < npc.until:
             if self.real_time > npc.wander_until:
                 self._wander(npc)
             return
@@ -432,7 +490,9 @@ class WorldSim:
             n["social"] = min(100.0, n["social"] + 0.12 * gdt)
         else:
             n["social"] = max(0.0, n["social"] - 0.04 * gdt)
-        if act in ("socialize", "stroll", "relax"):
+        if act == "jog":
+            n["energy"] = max(0.0, n["energy"] - 0.08 * gdt)
+        if act in ("socialize", "stroll", "relax", "jog", "bench"):
             n["fun"] = min(100.0, n["fun"] + 0.1 * gdt)
         else:
             n["fun"] = max(0.0, n["fun"] - 0.03 * gdt)
@@ -452,7 +512,9 @@ class WorldSim:
             return
         if npc.inside == dest.id:
             npc.until = self.clock.minutes + dur
+            self._seat(npc)
             return
+        self._unseat(npc)
         start = self.city.buildings[npc.inside] if npc.inside else None
         if start:
             npc.pos = start.door
@@ -473,6 +535,8 @@ class WorldSim:
             return
         npc.inside = dest.id
         npc.pos = dest.door
+        npc.pose = ""
+        self._seat(npc)
         # Économie : on paie en arrivant.
         price = {"eat": 12 if dest.kind == "cafe" else 0, "shop": 28, "socialize": 18 if dest.kind == "bar" else 6}.get(npc.activity, 0)
         if price and npc.money >= price:
@@ -486,6 +550,11 @@ class WorldSim:
                                   f"J'ai été soigné à {dest.name}.", importance=5, valence=0.2))
 
     def _finish_activity(self, npc: NPC) -> None:
+        if npc.bench is not None:
+            self.bench_taken.pop(npc.bench, None)
+            npc.bench = None
+        if npc.pose in ("sit", "phone", "jog"):
+            npc.pose = ""
         if npc.activity in ("work", "patrol") and npc.worked_today > 30 and npc.last_paid_day != self.clock.day:
             shift = (npc.work_end - npc.work_start) * 60
             pay = npc.wage * min(1.0, npc.worked_today / max(shift, 1))
@@ -493,10 +562,16 @@ class WorldSim:
             npc.last_paid_day = self.clock.day
             npc.worked_today = 0.0
 
-    def _walk(self, npc: NPC, dist: float) -> None:
+    def _walk(self, npc: NPC, dist: float, obey_lights: bool = True) -> None:
         npc.moving = True
+        if npc.pose not in ("jog",):
+            npc.pose = ""
         while dist > 0 and npc.path:
             tx, ty = npc.path[0]
+            if obey_lights and npc.tier < 2 and self.must_wait_light(npc.pos, (tx, ty)):
+                npc.moving = False
+                npc.pose = "wait"
+                return
             dx, dy = tx - npc.pos[0], ty - npc.pos[1]
             d = math.hypot(dx, dy)
             if d <= dist:
@@ -508,8 +583,46 @@ class WorldSim:
                 npc.heading = math.atan2(dy, dx)
                 dist = 0
 
+    def must_wait_light(self, a, b) -> bool:
+        """Un piéton au bord du trottoir attend le feu avant de traverser."""
+        if math.dist(a, b) < 6 or self.city.on_road(a):
+            return False
+        mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        if not self.city.on_road(mid):
+            return False
+        node = self.traffic.nearest_node(mid)
+        crossing_ns_road = abs(b[0] - a[0]) > abs(b[1] - a[1])   # on marche selon x : la route va selon y
+        return self.traffic.light(node, "ns" if crossing_ns_road else "ew") != "red"
+
     def _wander(self, npc: NPC) -> None:
         dest = self.city.buildings.get(npc.target or "")
+        if npc.activity == "jog" and dest is not None:
+            x0, y0, x1, y1 = dest.rect
+            m = 2.5
+            loop = [(x0 + m, y0 + m), (x1 - m, y0 + m), (x1 - m, y1 - m), (x0 + m, y1 - m)]
+            k = self.rng.randrange(4)
+            npc.path = loop[k:] + loop[:k] + [loop[k]]
+            npc.pose = "jog"
+            npc.wander_until = self.real_time + 1
+            return
+        if npc.activity == "bench":
+            if npc.bench is None:
+                free = [i for i in range(len(self.benches)) if i not in self.bench_taken]
+                if not free:
+                    npc.activity = "stroll"
+                    return
+                i = self.rng.choice(free)
+                self.bench_taken[i] = npc.id
+                npc.bench = i
+                bx, by, h = self.benches[i]
+                npc.path = [(bx, by + 0.45 * math.sin(h))]
+                npc.wander_until = self.real_time + 1
+                return
+            bx, by, h = self.benches[npc.bench]
+            npc.heading = h
+            npc.pose = "sit" if self.rng.random() > 0.15 else "phone"
+            npc.wander_until = self.real_time + self.rng.uniform(20, 60)
+            return
         if npc.activity == "patrol":
             others = [b for b in self.city.buildings.values() if b.kind != "park"]
             nxt = self.rng.choice(others)
@@ -521,6 +634,8 @@ class WorldSim:
             x0, y0, x1, y1 = dest.rect
             if self.rng.random() < 0.5:
                 npc.path = [(self.rng.uniform(x0 + 3, x1 - 3), self.rng.uniform(y0 + 3, y1 - 3))]
+            elif self.rng.random() < 0.3:
+                npc.pose = "phone"
             npc.wander_until = self.real_time + self.rng.uniform(4, 15)
 
     def _flee(self, npc: NPC, dt: float) -> None:
@@ -597,7 +712,13 @@ class WorldSim:
         pool = sorted(on_duty, key=lambda c: math.dist(self.npc_xy(c), player.pos)) + off
         station = self.city.by_kind["police"][0]
         for cop in pool[:need]:
+            if cop.respond:
+                inc = self.incidents.get(cop.respond)
+                cop.respond = None
+                if inc:
+                    inc["cop"] = None
             if cop.inside:
+                self._unseat(cop)
                 cop.pos = station.door if cop.inside == station.id else self.city.buildings[cop.inside].door
                 cop.inside = None
             cop.chase = player.id
@@ -612,10 +733,35 @@ class WorldSim:
             npc.path = []
             npc.until = self.clock.minutes
             return
+        if npc.in_vehicle:
+            car = self.traffic.cars.get(npc.in_vehicle)
+            if car:
+                npc.pos = car.pos
+                npc.moving = False
+                return
+            npc.in_vehicle = None
+        if player.inside and npc.inside != player.inside and math.dist(npc.pos, player.pos) < 4:
+            npc.inside = player.inside              # le policier entre dans le bâtiment
+            npc.ipos = (*self.interiors[player.inside].entry, math.pi / 2, "stand")
+        if npc.inside and npc.inside == player.inside:
+            x, y = npc.ipos[:2]
+            dx, dy = player.ipos[0] - x, player.ipos[1] - y
+            di = math.hypot(dx, dy)
+            if di < 1.3:
+                self._arrest(player, npc)
+                return
+            step = min(di, POLICE_RUN * dt)
+            npc.ipos = (x + dx / di * step, y + dy / di * step, math.atan2(dy, dx), "stand")
+            player.last_seen_by_police = self.real_time
+            return
+        if npc.inside:
+            self._unseat(npc)
+            npc.pos = self.city.buildings[npc.inside].door
+            npc.inside = None
         d = math.dist(npc.pos, player.pos)
         if d < 45:
             player.last_seen_by_police = self.real_time
-        if d < 2.0 and (not player.vehicle or player.speed < 1.0):
+        if d < 2.0 and not player.inside and (not player.vehicle or player.speed < 1.0):
             self._arrest(player, npc)
             return
         if d > 25:
@@ -627,7 +773,7 @@ class WorldSim:
                 s0 = self.city.project_to_perimeter(*start_blk, npc.pos)
                 npc.path = ([self.city.perimeter_point(*start_blk, s0)]
                             + self.city.walk_path(start_blk, s0, blk, s) + [player.pos])
-            self._walk(npc, POLICE_RUN * dt)
+            self._walk(npc, POLICE_RUN * dt, obey_lights=False)
         else:
             npc.path = []
             dx, dy = player.pos[0] - npc.pos[0], player.pos[1] - npc.pos[1]
@@ -652,6 +798,8 @@ class WorldSim:
         player.arrests += 1
         if player.vehicle:
             self._cmd_exit_vehicle(player)
+        if player.inside:
+            self._cmd_exit_building(player)
         station = self.city.by_kind["police"][0]
         player.pos = (station.door[0], station.door[1] - 3)
         cop.memory.add(Memory(self.clock.minutes, "crime", player.id, "J'ai arrêté cette personne.", importance=7, valence=-0.4))
@@ -667,10 +815,15 @@ class WorldSim:
                 n.path = []
                 n.activity = "patrol" if n.job_kind == "police" else "idle"
                 n.until = self.clock.minutes
+                if n.inside:
+                    self._unseat(n)
+                    n.pos = self.city.buildings[n.inside].door
+                    n.inside = None
 
     # ------------------------------------------------------------------ joueurs
     def _update_players(self, dt: float) -> None:
         for p in self.players.values():
+            self._player_life(p, dt)
             p.hunger = min(100.0, p.hunger + dt * self.clock.time_scale / 60 * 0.05)
             if p.wanted:
                 if self.real_time - p.last_seen_by_police > 40:
@@ -684,7 +837,7 @@ class WorldSim:
             m = p.mission
             if m and m["kind"] == "delivery":
                 dest = self.city.buildings[m["dest"]]
-                if math.dist(p.pos, dest.door) < 4 and not p.vehicle:
+                if math.dist(p.pos, dest.door) < 4 and not p.vehicle and not p.inside:
                     p.money += m["reward"]
                     p.deliveries += 1
                     rec = self.by_id.get(m["recipient"] or "")
@@ -707,7 +860,7 @@ class WorldSim:
         for n in self.npcs:
             if n.inside and n.activity not in ("sleep",):
                 groups.setdefault(n.inside, []).append(n)
-            elif not n.inside and n.activity == "stroll" and not n.path:
+            elif not n.inside and n.activity in ("stroll", "bench") and not n.path:
                 groups.setdefault("park", []).append(n)
         for members in groups.values():
             if len(members) < 2:
@@ -717,6 +870,11 @@ class WorldSim:
                 self._meet(a, b)
 
     def _meet(self, a: NPC, b: NPC) -> None:
+        rel_ab = self.relations.get(a.id, b.id)
+        if (rel_ab and rel_ab.affinity < -35 and a.mood() < 0.1 and self.rng.random() < 0.2
+                and self._available(a) and self._available(b) and a.tier < 2):
+            self.start_dispute(a, b)
+            return
         compat = 1 - abs(a.traits["extraversion"] - b.traits["extraversion"]) - abs(a.traits["openness"] - b.traits["openness"]) / 2
         shared = len(set(a.interests) & set(b.interests))
         delta = (compat - 0.4) * 3 + shared * 2 + (a.traits["agreeableness"] - 0.5) * 2
@@ -748,7 +906,8 @@ class WorldSim:
         if self.rng.random() > 0.08:
             return
         rng = self.rng
-        walkers = [n for n in self.active if not n.inside and not n.talking_to and not n.chase and n.bubble_until < self.real_time]
+        walkers = [n for n in self.active if not n.inside and not n.talking_to and not n.chase and not n.partner
+                   and n.bubble_until < self.real_time]
         if not walkers:
             return
         a = rng.choice(walkers)
@@ -768,7 +927,9 @@ class WorldSim:
             rel = self.relations.get(a.id, b.id)
             if not rel or rel.familiarity < 15:
                 continue
-            if rel.affinity < -15:
+            if rel.affinity < -40 and rng.random() < 0.3 and self._available(a) and self._available(b):
+                self.start_dispute(a, b)
+            elif rel.affinity < -15:
                 self.say(a, chatter.pick(rng, chatter.COLD))
             else:
                 self.say(a, chatter.pick(rng, chatter.GREET, o=b.first))
@@ -780,29 +941,36 @@ class WorldSim:
     # ================================================================== multijoueur / sauvegarde
     def snapshot(self, pid: str, radius: float = 120.0) -> dict:
         p = self.players[pid]
-        npcs = [{"id": n.id, "pos": n.pos, "h": n.heading, "moving": n.moving, "bubble": n.bubble if n.bubble_until > self.real_time else ""}
-                for n in self.npcs if not n.inside and math.dist(n.pos, p.pos) < radius]
-        cars = [{"id": c.id, "pos": c.pos, "h": c.heading} for c in self.traffic.cars.values() if math.dist(c.pos, p.pos) < radius]
-        others = [{"id": o.id, "name": o.name, "pos": o.pos, "h": o.heading} for o in self.players.values() if o.id != pid]
-        return {"t": self.clock.minutes, "npcs": npcs, "cars": cars, "players": others}
+        now = self.clock.minutes
+        npcs = [{"id": n.id, "pos": n.pos, "h": n.heading, "moving": n.moving, "inside": n.inside,
+                 "ipos": n.ipos if n.inside else None, "pose": n.pose, "emotion": n.current_emotion(now),
+                 "bubble": n.bubble if n.bubble_until > self.real_time else ""}
+                for n in self.npcs if (n.inside or None) == (p.inside or None) and math.dist(n.pos, p.pos) < radius]
+        cars = [{"id": c.id, "pos": c.pos, "h": c.heading, "model": c.model, "siren": c.siren}
+                for c in self.traffic.cars.values() if math.dist(c.pos, p.pos) < radius]
+        others = [{"id": o.id, "name": o.name, "pos": o.pos, "h": o.heading, "inside": o.inside} for o in self.players.values() if o.id != pid]
+        return {"t": now, "npcs": npcs, "cars": cars, "players": others}
 
     def describe_activity(self, npc: NPC) -> str:
         label = ACTIVITY_LABELS.get(npc.activity, npc.activity)
         if npc.path:
             dest = self.city.buildings.get(npc.target or "")
             return f"va {place_at(dest.name)}" if dest else "se déplace"
+        if npc.partner and npc.busy_until > self.real_time:
+            other = self.by_id.get(npc.partner)
+            return f"discute avec {other.first}" if other and not npc.pose == "argue" else f"se dispute avec {other.first if other else '?'}"
         if npc.inside:
             return f"{label} ({self.city.buildings[npc.inside].name})"
         return label
 
     def save(self, path: str) -> None:
         data = {
-            "version": 1, "seed": self.cfg.seed, "population": self.cfg.population, "clock": self.clock.minutes,
+            "version": 2, "seed": self.cfg.seed, "population": self.cfg.population, "clock": self.clock.minutes,
             "npcs": [n.to_state() for n in self.npcs], "relations": self.relations.to_list(),
             "players": {pid: {k: v for k, v in vars(p).items()} for pid, p in self.players.items()},
             "cash": self.cash,
             "cars": {c.id: {"pos": c.pos, "heading": c.heading, "driver": c.driver, "a": c.a, "b": c.b, "t": c.t, "seg": c.seg}
-                     for c in self.traffic.cars.values()},
+                     for c in self.traffic.cars.values() if not c.id.startswith("police:")},
         }
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
@@ -826,9 +994,21 @@ class WorldSim:
             if p is None:
                 continue
             for k, v in pd.items():
-                if k in ("pos", "waypoint") and v is not None:
+                if k in ("pos", "waypoint", "ipos") and v is not None:
                     v = tuple(v)
                 setattr(p, k, v)
+        for cid in [c for c in self.traffic.cars if c.startswith("police:")]:
+            del self.traffic.cars[cid]
+        self.police_cars.clear()
+        self.incidents.clear()
+        self.convos.clear()
+        self.bench_taken.clear()
+        for it in self.interiors.values():
+            for sp in it.spots:
+                sp.taken_by = None
+        for npc in self.npcs:
+            if npc.inside:
+                self._restore_seat(npc)
         self.traffic.reservations.clear()
         for cid, cd in data.get("cars", {}).items():
             car = self.traffic.cars.get(cid)

@@ -384,6 +384,17 @@ class City:
                 return self.by_kind.get(kind, [None])[0]
         return None
 
+    def park_benches(self, b: "Building") -> list[tuple[float, float, float]]:
+        """Bancs du parc (x, y, cap du regard d'une personne assise). Partagé avec le rendu."""
+        x0, y0, x1, y1 = b.rect
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        out = []
+        for k in range(8):
+            ang = k / 8 * 2 * math.pi
+            bx, by = cx + math.cos(ang) * 8, cy + math.sin(ang) * 8
+            out.append((bx, by, math.pi / 2 if by >= cy else -math.pi / 2))
+        return out
+
     def solid_rects(self) -> list[tuple[float, float, float, float]]:
         return [b.rect for b in self.buildings.values() if b.solid]
 

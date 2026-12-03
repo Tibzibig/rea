@@ -11,6 +11,8 @@ import random
 from dataclasses import dataclass, field
 
 LANE = 3.5
+CYCLE = 30.0          # feux : NS vert 12 s, orange 3 s, puis EO vert 12 s, orange 3 s
+CAR_MODELS = ["sedan", "sedan", "hatch", "hatch", "van", "suv", "taxi"]
 CAR_COLORS = [(0.75, 0.1, 0.1), (0.1, 0.25, 0.6), (0.9, 0.9, 0.92), (0.12, 0.12, 0.14), (0.55, 0.57, 0.6),
               (0.95, 0.75, 0.1), (0.2, 0.45, 0.25), (0.45, 0.2, 0.5), (0.9, 0.45, 0.1)]
 
@@ -28,7 +30,10 @@ class Car:
     seg: str = "edge"             # edge | turn
     t: float = 0.0                # distance parcourue sur le segment
     turn: tuple | None = None     # (p0, p1, p2, longueur, next_b)
-    driver: str | None = "ai"     # "ai", identifiant joueur, ou None (garée)
+    driver: str | None = "ai"     # "ai", "police", identifiant joueur, ou None (garée)
+    model: str = "sedan"
+    route: list = field(default_factory=list)   # prochains carrefours imposés (police)
+    siren: bool = False
     police: bool = False
     stolen: bool = False
     extra: dict = field(default_factory=dict)
@@ -40,7 +45,9 @@ class Traffic:
         self.rng = rng
         self.cars: dict[str, Car] = {}
         self.reservations: dict[tuple[int, int], str] = {}
+        self.time = 0.0
         nodes = list(city.road_adj.keys())
+        self.light_offset = {n: rng.uniform(0, CYCLE) for n in nodes}
         used = set()
         for i in range(count):
             for _ in range(50):
@@ -49,7 +56,9 @@ class Traffic:
                 if (a, b) not in used:
                     break
             used.add((a, b))
-            car = Car(f"car:{i}", rng.choice(CAR_COLORS), a, b, max_speed=rng.uniform(8.5, 12.5))
+            model = rng.choice(CAR_MODELS)
+            color = (0.95, 0.8, 0.1) if model == "taxi" else rng.choice(CAR_COLORS)
+            car = Car(f"car:{i}", color, a, b, max_speed=rng.uniform(8.5, 12.5), model=model)
             car.t = rng.uniform(0, self.edge_len(a, b) * 0.7)
             car.pos, car.heading = self.edge_point(a, b, car.t)
             self.cars[car.id] = car
@@ -62,7 +71,8 @@ class Traffic:
             r = (d[1], -d[0])
             off = rng.uniform(8, self.edge_len(a, b) - 8)
             p = (sx + d[0] * off + r[0] * 2.6, sy + d[1] * off + r[1] * 2.6)
-            car = Car(f"parked:{j}", rng.choice(CAR_COLORS), a, b, pos=p, heading=math.atan2(d[1], d[0]), driver=None)
+            car = Car(f"parked:{j}", rng.choice(CAR_COLORS), a, b, pos=p, heading=math.atan2(d[1], d[0]), driver=None,
+                      model=rng.choice(["sedan", "hatch", "suv", "van"]))
             self.cars[car.id] = car
 
     # ------------------------------------------------------------ géométrie
@@ -92,9 +102,63 @@ class Traffic:
         d = self._dir(a, b)
         return (s[0] + d[0] * t, s[1] + d[1] * t), math.atan2(d[1], d[0])
 
+    # ------------------------------------------------------------ feux
+    def light(self, node, axis: str, t: float | None = None) -> str:
+        """État du feu pour un axe ('ns' ou 'ew') : green, yellow ou red."""
+        u = ((self.time if t is None else t) + self.light_offset.get(node, 0.0)) % CYCLE
+        if axis == "ns":
+            return "green" if u < 12 else "yellow" if u < 15 else "red"
+        return "green" if 15 <= u < 27 else "yellow" if 27 <= u < 30 else "red"
+
+    def axis_of(self, a, b) -> str:
+        return "ns" if a[0] == b[0] else "ew"
+
+    def route_to(self, start, goal) -> list:
+        """Plus court chemin (en carrefours) sur la grille."""
+        if start == goal:
+            return []
+        prev = {start: None}
+        queue = [start]
+        while queue:
+            u = queue.pop(0)
+            if u == goal:
+                break
+            for v in self.city.road_adj[u]:
+                if v not in prev:
+                    prev[v] = u
+                    queue.append(v)
+        if goal not in prev:
+            return []
+        path = [goal]
+        while prev[path[-1]] is not None:
+            path.append(prev[path[-1]])
+        path.reverse()
+        return path[1:]
+
+    def nearest_node(self, p):
+        n = self.city.n
+        i = min(max(round(p[0] / self.city.pitch), 0), n)
+        j = min(max(round(p[1] / self.city.pitch), 0), n)
+        return (i, j)
+
+    def spawn_police(self, node, cid: str) -> Car:
+        nb = self.city.road_adj[node][0]
+        car = Car(cid, (0.95, 0.95, 0.97), node, nb, max_speed=15.0, driver="police", police=True, model="police", siren=True)
+        car.pos, car.heading = self.edge_point(node, nb, 0.5)
+        car.t = 0.5
+        self.cars[cid] = car
+        return car
+
     def _plan_turn(self, car: Car):
         options = [n for n in self.city.road_adj[car.b] if n != car.a] or [car.a]
-        nxt = self.rng.choice(options)
+        nxt = None
+        while car.route:
+            cand = car.route.pop(0)
+            if cand in self.city.road_adj[car.b]:
+                nxt = cand
+                break
+        if nxt is None:
+            nxt = self.rng.choice(options)
         p0 = self.edge_end(car.a, car.b)
         p2 = self.edge_start(car.b, nxt)
         d1 = self._dir(car.a, car.b)
@@ -115,9 +179,10 @@ class Traffic:
 
     # ------------------------------------------------------------ simulation
     def update(self, dt: float, obstacles: list[tuple[float, float]]) -> None:
+        self.time += dt
         cars = [c for c in self.cars.values()]
         for car in cars:
-            if car.driver != "ai":
+            if car.driver not in ("ai", "police"):
                 continue
             # Distance libre devant (voitures, piétons, joueurs).
             fx, fy = math.cos(car.heading), math.sin(car.heading)
@@ -146,6 +211,13 @@ class Traffic:
                 holder = self.reservations.get(car.b)
                 if holder not in (None, car.id) and remaining < 12:
                     target = min(target, max(0.0, remaining - 1.0) * 0.8)
+                if car.driver == "ai" and 0.8 < remaining < 18:
+                    state = self.light(car.b, self.axis_of(car.a, car.b))
+                    must_stop = state == "red" or (state == "yellow" and remaining > 7)
+                    if must_stop:
+                        target = min(target, max(0.0, remaining - 1.2) * 0.9)
+                        if remaining < 1.6:
+                            target = 0.0
             acc = 4.0 if target > car.speed else 9.0
             car.speed += max(-acc * dt, min(acc * dt, target - car.speed))
             car.speed = max(0.0, car.speed)
@@ -160,7 +232,8 @@ class Traffic:
                     car.pos, car.heading = self.edge_point(car.a, car.b, car.t)
                     return
                 holder = self.reservations.get(car.b)
-                if holder not in (None, car.id):
+                red = car.driver == "ai" and self.light(car.b, self.axis_of(car.a, car.b)) == "red" and car.speed < 0.5
+                if holder not in (None, car.id) or red:
                     car.t = L
                     car.speed = 0.0
                     car.pos, car.heading = self.edge_point(car.a, car.b, car.t)
