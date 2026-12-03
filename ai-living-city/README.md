@@ -11,8 +11,11 @@ Tout le contenu est original : ville, personnages, modèles 3D, textures et noms
 
    ```
    pip install -r requirements.txt
+   python tools/download_voices.py
    python main.py
    ```
+
+   La deuxième commande télécharge les voix françaises des habitants (environ 200 Mo, une seule fois). Elle est facultative : sans elle, le jeu fonctionne, mais les habitants ne parlent qu'en texte.
 
    Vous pouvez aussi demander à votre agent de le faire pour vous.
 
@@ -25,7 +28,9 @@ Par défaut, les habitants répondent avec le **moteur de dialogue local**, qui 
 | ZQSD (AZERTY) / WASD (QWERTY), ou flèches | Se déplacer (les touches suivent leur position physique) |
 | Maj | Courir |
 | Souris / molette | Tourner la caméra / zoomer |
-| E | Parler à quelqu'un, entrer dans un commerce |
+| E | Parler à quelqu'un, entrer dans un bâtiment. À l'intérieur : acheter, travailler, servir, dormir… |
+| R | Interagir avec quelqu'un : saluer, complimenter, offrir 10 €, inviter à prendre un café, demander un conseil, insulter, bousculer |
+| 1 à 9 | Choisir une option dans un menu |
 | F | Monter dans une voiture ou en descendre. Voler une voiture occupée est un crime. |
 | Espace | Freiner (en voiture) |
 | Tab | Observer l'habitant le plus proche : identité, humeur, besoins, souvenirs de vous, relation |
@@ -39,9 +44,20 @@ Par défaut, les habitants répondent avec le **moteur de dialogue local**, qui 
 
 En conversation, tapez votre phrase puis Entrée. Exemples : « Salut, je m'appelle Alex », « Tu fais quoi dans la vie ? », « Où est la clinique ? », « Tu te souviens de moi ? », « Quoi de neuf dans le quartier ? ».
 
-Pour gagner de l'argent, allez au **Dépôt Rapide Express** et prenez une livraison. Achetez à manger à la supérette ou au café. Si vous êtes recherché, fuyez la police ou payez l'amende au commissariat.
+Pour gagner de l'argent, prenez une livraison au **Dépôt Rapide Express**, ou faites-vous embaucher : entrez dans un café, un bar, une supérette, le dépôt ou le garage, appuyez sur E et choisissez « Postuler ». Pendant votre service, les commandes des clients s'affichent en haut à droite : appuyez sur E pour les servir. Pour sortir d'un bâtiment, marchez vers la porte.
 
-## Ce que contient cette première version
+Pour dormir, louez un studio dans un immeuble (E devant la porte), puis entrez-y. Si vous êtes recherché, fuyez la police ou payez l'amende au commissariat.
+
+## Nouveautés de la version 2
+
+- **Graphismes** : personnages articulés avec visage (yeux, sourcils, bouche, expressions selon l'émotion), coiffures, barbes, lunettes, vestes, jupes et uniformes de police. Six modèles de voitures (berline, citadine, SUV, fourgon, taxi, police avec gyrophare), phares la nuit et feux stop. Façades avec fenêtres encadrées, balcons, vitrines, enseignes et auvents, toits de tuiles. Textures en relief (briques, crépi, béton, asphalte fissuré, pavés). Fenêtres éclairées la nuit, lampadaires qui éclairent la rue, feux tricolores qui changent vraiment de couleur. Caméra par-dessus l'épaule qui suit en douceur.
+- **Intérieurs visitables** : cafés, bars, supérettes, bureaux, commissariat, clinique, dépôt, garage, maisons et appartements, avec leur mobilier. Les habitants y travaillent, s'assoient, font leurs courses ou dorment.
+- **Habitants** : chacun a une personnalité unique (origine, goûts, souvenir marquant, manière de parler, tic de langage) et des émotions qui changent son visage et ses réponses. Ils se parlent entre eux dans la rue, se disputent parfois (la police intervient), font leur jogging ou s'assoient sur les bancs du parc, et attendent le feu rouge pour traverser.
+- **Voix** : chaque habitant parle avec une voix française qui lui est propre (4 voix de base, hauteur et débit propres à chacun), synthétisée sur votre ordinateur, sans Internet.
+- **Vie quotidienne** : emplois avec horaires, commandes à servir, salaire, avertissements et licenciement ; location d'un studio, sommeil, repas, changement de tenue ; interactions avec les habitants (compliment, cadeau, invitation au café, conseil…) qui changent leur opinion de vous.
+- **Police** : voitures de police avec sirène envoyées quand vous êtes très recherché ; les agents vous suivent dans les bâtiments.
+
+## Ce que contenait la première version
 
 - Un quartier de 5 × 5 pâtés : 96 bâtiments (immeubles, maisons, bureaux, supérettes, cafés, bars, commissariat, clinique, dépôt, garage) autour d'un parc central, avec routes, passages piétons, lampadaires et arbres.
 - Un personnage jouable à la 3ᵉ personne : marche, course, caméra libre, collisions, conduite.
@@ -82,6 +98,9 @@ ai-living-city/
 │   │   ├── brain.py            Décisions autonomes (IA par utilité)
 │   │   ├── memory.py           Mémoire épisodique, faits appris, oubli et consolidation
 │   │   ├── relations.py        Graphe des relations et réputation
+│   │   ├── life.py             Vie quotidienne V2 : intérieurs, emplois, logement, interactions, disputes, conversations, voitures de police
+│   │   ├── interiors.py        Plans des intérieurs (mobilier, places assises, postes de travail)
+│   │   ├── jobs.py             Emplois, horaires, salaires, articles à servir
 │   │   ├── traffic.py          Circulation automobile
 │   │   ├── clock.py            Horloge du jeu
 │   │   └── chatter.py          Répliques d'ambiance (salutations, réactions)
@@ -89,16 +108,20 @@ ai-living-city/
 │   │   ├── dialogue.py         Conversations en arrière-plan, application des effets au monde
 │   │   ├── claude_engine.py    Fiche du personnage, consignes, schéma de réponse, appel à Claude
 │   │   ├── offline.py          Moteur local (compréhension d'intentions et réponses composées)
+│   │   ├── npc_talk.py         Conversations entre habitants (Claude ou génération locale)
 │   │   └── persona.py          Mise en mots de l'identité, des souvenirs et des lieux
 │   └── client/                 JEU 3D (Panda3D)
 │       ├── app.py              Boucle de jeu, joueur, conduite, caméra, interactions, jour/nuit
-│       ├── city_view.py        Construction 3D du quartier
+│       ├── city_view.py        Construction 3D du quartier (façades, rues, feux, mobilier urbain)
+│       ├── interior_view.py    Construction 3D des intérieurs
+│       ├── voice.py            Voix des habitants (Piper) et son 3D
 │       ├── actors.py           Personnages articulés et voitures, animation procédurale
 │       ├── hud.py              Interface, dialogue, menus, fiche d'un habitant, cartes
 │       ├── geom.py             Construction de maillages
 │       └── textures.py         Textures procédurales
 ├── tests/                      Tests de la simulation, de l'IA et du jeu complet
-└── tools/autoplay.py           Partie scriptée avec captures d'écran (démonstration et test)
+├── tools/autoplay.py           Partie scriptée avec captures d'écran (démonstration et test)
+└── tools/download_voices.py    Téléchargement des voix françaises
 ```
 
 ### Le monde ouvert et les niveaux de simulation
@@ -143,7 +166,11 @@ La réputation découle des relations de tous ceux qui vous connaissent, pondér
 
 ## Réglages
 
-Variables d'environnement facultatives : `LIVINGCITY_POPULATION` (260), `LIVINGCITY_BLOCKS` (5), `LIVINGCITY_CARS` (22), `LIVINGCITY_TIME_SCALE` (20 secondes de jeu par seconde réelle), `LIVINGCITY_SEED`, `LIVINGCITY_PLAYER_NAME`, `LIVINGCITY_SHADOWS=1` (ombres, nécessite une carte graphique), `LIVINGCITY_AI_PROVIDER` (`auto`, `claude` ou `offline`), `LIVINGCITY_AI_MODEL` (`claude-opus-5-5`), `LIVINGCITY_AI_EFFORT` (`low`).
+Variables d'environnement facultatives : `LIVINGCITY_POPULATION` (260), `LIVINGCITY_BLOCKS` (5), `LIVINGCITY_CARS` (22), `LIVINGCITY_TIME_SCALE` (20 secondes de jeu par seconde réelle), `LIVINGCITY_SEED`, `LIVINGCITY_PLAYER_NAME`, `LIVINGCITY_SHADOWS=1` (ombres, nécessite une carte graphique), `LIVINGCITY_AI_PROVIDER` (`auto`, `claude` ou `offline`), `LIVINGCITY_AI_MODEL` (`claude-opus-5-5`), `LIVINGCITY_AI_EFFORT` (`low`), `LIVINGCITY_VOICE=0` (couper les voix), `LIVINGCITY_VOICES` (dossier des voix, par défaut `voices/`), `LIVINGCITY_AUDIO=0` (aucune sortie son), `LIVINGCITY_LOWGFX=1` (désactive le relief des textures pour les ordinateurs modestes).
+
+### Voix : provenance et licences
+
+Les voix sont des modèles [Piper](https://github.com/rhasspy/piper) publiés dans le dépôt public `rhasspy/piper-voices`. Elles ne sont pas incluses dans ce dépôt : `tools/download_voices.py` les télécharge avec leur fiche (`MODEL_CARD`), qui précise leur licence. À la date de cette version : `siwis` (CC BY 4.0), `upmc` (CC BY-SA 4.0), `tom` (AGPL v3). Vérifiez ces fiches avant de redistribuer le jeu avec les voix.
 
 ## Tests
 
@@ -152,12 +179,12 @@ pip install -r requirements.txt
 python -m pytest tests/
 ```
 
-Le test `tests/test_client.py` lance une vraie partie scriptée : arrivée, rencontre, dialogue, fiche, conduite, carte, nuit, sauvegarde et chargement. Il prend des captures d'écran. Sous Linux sans écran, il utilise `xvfb-run`. Vous pouvez lancer cette démonstration vous-même avec `python tools/autoplay.py dossier_de_sortie`.
+Le test `tests/test_client.py` lance une vraie partie scriptée : arrivée, rencontre, dialogue, fiche, conduite, interactions, conversation entre habitants, gros plan, intérieur du café, embauche et service, sortie par la porte, location et sommeil, voiture de police, carte, nuit, sauvegarde et chargement. Il prend des captures d'écran. Sous Linux sans écran, il utilise `xvfb-run`. Vous pouvez lancer cette démonstration vous-même avec `python tools/autoplay.py dossier_de_sortie`.
 
-## Limites connues de cette première version
+## Limites connues
 
-- Les graphismes sont volontairement simples (volumes géométriques, animations procédurales). L'architecture permet de remplacer `actors.py` et `city_view.py` par des modèles plus détaillés.
+- Tout est généré par le code, sans modèles 3D d'artiste : les personnages restent stylisés et les animations sont procédurales.
 - Le moteur local comprend des intentions courantes. Pour des conversations vraiment libres, il faut Claude.
-- Les intérieurs ne sont pas visitables : on interagit avec les commerces depuis leur porte.
-- Pas encore de son.
+- Chaque bâtiment a une seule pièce visitable ; les étages ne le sont pas.
+- Seules les voix sont sonorisées : pas encore de bruitages ni de musique.
 - Le multijoueur est prévu dans l'architecture mais pas encore implémenté (pas de couche réseau).

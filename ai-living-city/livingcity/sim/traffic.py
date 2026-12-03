@@ -113,25 +113,46 @@ class Traffic:
     def axis_of(self, a, b) -> str:
         return "ns" if a[0] == b[0] else "ew"
 
-    def route_to(self, start, goal) -> list:
-        """Plus court chemin (en carrefours) sur la grille."""
+    def route_to(self, start, goal, came_from=None) -> list:
+        """Plus court chemin (en carrefours) sur la grille, avec le moins de virages possible.
+
+        Parmi les chemins de même longueur, on évite l'« escalier » qui tourne à chaque
+        carrefour (chaque virage oblige à ralentir). `came_from` : carrefour précédent,
+        pour compter un éventuel virage dès le départ.
+        """
         if start == goal:
             return []
-        prev = {start: None}
-        queue = [start]
-        while queue:
-            u = queue.pop(0)
+        import heapq
+        def d(u, v):
+            return (v[0] - u[0], v[1] - u[1])
+        first = d(came_from, start) if came_from is not None else None
+        best = {(start, first): 0.0}
+        prev = {(start, first): None}
+        heap = [(0.0, 0, start, first)]
+        seq = 0
+        end = None
+        while heap:
+            cost, _, u, du = heapq.heappop(heap)
+            if cost > best.get((u, du), math.inf):
+                continue
             if u == goal:
+                end = (u, du)
                 break
             for v in self.city.road_adj[u]:
-                if v not in prev:
-                    prev[v] = u
-                    queue.append(v)
-        if goal not in prev:
+                dv = d(u, v)
+                c = cost + 1.0 + (0.4 if du is not None and dv != du else 0.0)
+                if c < best.get((v, dv), math.inf):
+                    best[(v, dv)] = c
+                    prev[(v, dv)] = (u, du)
+                    seq += 1
+                    heapq.heappush(heap, (c, seq, v, dv))
+        if end is None:
             return []
-        path = [goal]
-        while prev[path[-1]] is not None:
-            path.append(prev[path[-1]])
+        path = []
+        k = end
+        while k is not None:
+            path.append(k[0])
+            k = prev[k]
         path.reverse()
         return path[1:]
 
@@ -141,8 +162,12 @@ class Traffic:
         j = min(max(round(p[1] / self.city.pitch), 0), n)
         return (i, j)
 
-    def spawn_police(self, node, cid: str) -> Car:
+    def spawn_police(self, node, cid: str, toward=None) -> Car:
         nb = self.city.road_adj[node][0]
+        if toward is not None and toward != node:      # partir dans la bonne direction
+            path = self.route_to(node, toward)
+            if path:
+                nb = path[0]
         car = Car(cid, (0.95, 0.95, 0.97), node, nb, max_speed=15.0, driver="police", police=True, model="police", siren=True)
         car.pos, car.heading = self.edge_point(node, nb, 0.5)
         car.t = 0.5
@@ -176,6 +201,7 @@ class Traffic:
             length += math.dist(prev, q)
             prev = q
         car.turn = (p0, p1, p2, max(length, 0.1), nxt)
+        car.extra["straight"] = abs(cross) < 1e-6
 
     # ------------------------------------------------------------ simulation
     def update(self, dt: float, obstacles: list[tuple[float, float]]) -> None:
@@ -202,8 +228,8 @@ class Traffic:
                 if 0 < ahead < free + 3 and side < 2.2:
                     free = ahead - 3.5
             target = car.max_speed
-            if car.seg == "turn":
-                target = min(target, 5.5)
+            if car.seg == "turn" and not car.extra.get("straight"):
+                target = min(target, 5.5)          # on ralentit pour tourner, pas pour traverser tout droit
             if free < 14:
                 target = min(target, max(0.0, free) * 0.7)
             if car.seg == "edge":

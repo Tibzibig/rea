@@ -643,7 +643,7 @@ class LifeMixin:
                     if math.dist(cop.pos, p.pos) > 50 or p.vehicle:
                         cid = f"police:{p.id}:{int(self.real_time * 10)}"
                         station = self.city.by_kind["police"][0]
-                        car = tr.spawn_police(tr.nearest_node(station.door), cid)
+                        car = tr.spawn_police(tr.nearest_node(station.door), cid, toward=tr.nearest_node(p.pos))
                         car.extra["chasing"] = p.id
                         self.police_cars[cid] = p.id
                         cop.in_vehicle = cid
@@ -673,7 +673,7 @@ class LifeMixin:
             if car.driver == "police":
                 goal = tr.nearest_node(p.pos)
                 if not car.route and car.b != goal:
-                    car.route = tr.route_to(car.b, goal)
+                    car.route = tr.route_to(car.b, goal, came_from=car.a)
                 d = math.dist(car.pos, p.pos)
                 for c in crew:
                     c.pos = car.pos

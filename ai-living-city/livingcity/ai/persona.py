@@ -161,8 +161,10 @@ def stylize(npc, text: str, rng, now: float, opener: bool = False) -> str:
         text += " " + rng.choice(["Prends soin de toi, hein.", "Ça me fait plaisir de discuter."])
     catch = prof.get("catchphrase", "")
     farewell = any(w in text.lower() for w in ("à plus", "prochaine", "bientôt", "je file", "bonne journée", "au revoir"))
-    if catch and rng.random() < 0.15 and catch not in text and not farewell:
-        text = f"{catch} {text[0].lower()}{text[1:]}" if catch.endswith((",", ":")) else f"{text} {catch}"
+    lead = catch.endswith((",", ":"))
+    # Un tic en fin de phrase n'a pas de sens après une question (« Tu aimes le jazz ? En effet. »).
+    if catch and rng.random() < 0.15 and catch not in text and not farewell and (lead or not text.rstrip().endswith("?")):
+        text = f"{catch} {text[0].lower()}{text[1:]}" if lead else f"{text} {catch}"
     emo = npc.current_emotion(now) if hasattr(npc, "current_emotion") else "neutre"
     if opener and emo in _EMO_OPENERS and npc.emotion_intensity > 0.35:
         text = rng.choice(_EMO_OPENERS[emo]) + " " + text

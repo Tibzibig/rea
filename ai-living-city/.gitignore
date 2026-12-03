@@ -3,3 +3,4 @@ __pycache__/
 .pytest_cache/
 autoplay_out/
 *.save.json
+voices/

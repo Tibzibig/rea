@@ -16,7 +16,9 @@ KIND_COLORS = {"home": (0.75, 0.6, 0.5), "apartment": (0.7, 0.65, 0.58), "office
 
 HELP = """COMMANDES
 ZQSD / WASD : se déplacer      Maj : courir      Souris : caméra      Molette : zoom
-E : parler à quelqu'un / entrer dans un commerce
+E : parler à quelqu'un / entrer dans un bâtiment / actions à l'intérieur (acheter, travailler, dormir…)
+R : interagir avec quelqu'un (saluer, complimenter, offrir, inviter, demander conseil, insulter, bousculer)
+Pour sortir d'un bâtiment : marchez vers la porte.   Chiffres 1-9 : choisir dans un menu
 F : monter / descendre d'une voiture (en voiture : ZQSD pour conduire, Espace : frein)
 Tab : observer le PNJ le plus proche (identité, humeur, souvenirs, relation)
 M : carte du quartier        G : bousculer (attention, ça a des conséquences !)
@@ -42,6 +44,7 @@ class HUD:
         a2d = base.a2dTopLeft
         self.info = _t("", (0.04, -0.08), 0.05, parent=a2d)
         self.wanted = _t("", (-0.04, -0.1), 0.065, align=TextNode.ARight, fg=(1, 0.85, 0.2, 1), parent=base.a2dTopRight)
+        self.job = _t("", (-0.04, -0.24), 0.042, align=TextNode.ARight, fg=(0.85, 1, 0.85, 1), parent=base.a2dTopRight)
         self.ai_status = _t("", (-0.04, -0.17), 0.035, align=TextNode.ARight, fg=(0.8, 0.9, 1, 0.9), parent=base.a2dTopRight)
         self.waypoint = _t("", (0, -0.08), 0.05, align=TextNode.ACenter, fg=(1, 0.9, 0.3, 1), parent=base.a2dTopCenter)
         self.prompt = _t("", (0, 0.42), 0.055, align=TextNode.ACenter, fg=(1, 1, 1, 1), parent=base.a2dBottomCenter)
@@ -138,12 +141,18 @@ class HUD:
         rep_word = "excellente" if rep > 35 else "bonne" if rep > 10 else "mauvaise" if rep < -10 else "neutre"
         hunger = "rassasié" if player.hunger < 40 else "un peu faim" if player.hunger < 75 else "affamé !"
         speed = "" if time_mult == 1 else f"   >> temps x{time_mult}"
+        energy = getattr(player, "energy", 100.0)
+        tired = "en forme" if energy > 60 else "fatigué" if energy > 25 else "épuisé !"
+        where = ""
+        if player.inside:
+            where = f"\nDans : {w.city.buildings[player.inside].name}"
         self.info.setText(f"{w.clock.label()}{speed}{'   [PAUSE]' if paused else ''}\n"
-                          f"{int(player.money)} €   |   {hunger}\n"
+                          f"{int(player.money)} €   |   {hunger}   |   énergie {int(energy)} ({tired}){where}\n"
                           f"Réputation : {rep_word} ({n} personne{'s' if n > 1 else ''} vous connai{'ssent' if n > 1 else 't'})\n"
                           f"Livraisons : {player.deliveries}")
         self.wanted.setText(f"RECHERCHÉ  {'#' * player.wanted}{'-' * (5 - player.wanted)}" if player.wanted else "")
         self.ai_status.setText(f"Dialogue : {ai_status}")
+        self.job.setText(self._job_text(player))
         now = w.real_time
         self.notes = [(t, s) for t, s in self.notes if now - t < 8]
         self.notes_text.setText("\n".join(s for _, s in self.notes))
@@ -172,6 +181,25 @@ class HUD:
                 f.show()
             else:
                 f.hide()
+
+    def _job_text(self, player) -> str:
+        w = self.world
+        lines = []
+        if getattr(player, "home", None):
+            lines.append(f"Logement : {w.city.buildings[player.home].name}")
+        if getattr(player, "job", None):
+            b = w.city.buildings.get(player.job_building or "")
+            state = "EN SERVICE" if player.on_shift else "hors service"
+            warn = f" — avertissements {player.warnings}/3" if player.warnings else ""
+            lines.append(f"Emploi : {b.name if b else '?'} ({state}){warn}")
+            if player.on_shift:
+                lines.append(f"Servis : {player.shift_served}   Gagné aujourd'hui : {int(player.earned_today)} €")
+                for o in player.orders[:3]:
+                    wait = int(w.clock.minutes - o["t"])
+                    lines.append(f"Commande : {o['item']} pour {o['name']} ({wait} min)")
+                if player.orders:
+                    lines.append("[E] pour servir")
+        return "\n".join(lines)
 
     # ------------------------------------------------------------------ dialogue
     def open_dialogue(self, title: str) -> None:

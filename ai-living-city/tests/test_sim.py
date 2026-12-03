@@ -139,3 +139,20 @@ def test_save_and_load_roundtrip(tmp_path):
     assert w2.players[p.id].money == 321
     assert abs(w2.clock.minutes - w.clock.minutes) < 1e-6
     run(w2, 5)   # la partie continue après chargement
+
+
+def test_route_is_shortest_with_fewest_turns():
+    """Les itinéraires (police, véhicules guidés) évitent l'escalier qui tourne à chaque carrefour."""
+    from livingcity.sim.world import WorldSim
+    from livingcity.config import SimConfig
+    tr = WorldSim(SimConfig(seed=3, population=20)).traffic
+    path = [(0, 0)] + tr.route_to((0, 0), (3, 3))
+    assert len(path) == 7                                   # 6 tronçons : chemin le plus court
+    dirs = [(b[0] - a[0], b[1] - a[1]) for a, b in zip(path, path[1:])]
+    turns = sum(1 for d1, d2 in zip(dirs, dirs[1:]) if d1 != d2)
+    assert turns == 1, path
+    # En arrivant par le sud, continuer tout droit vers le nord d'abord.
+    path = tr.route_to((2, 2), (4, 4), came_from=(2, 1))
+    assert path[0] == (2, 3), path
+    car = tr.spawn_police((0, 0), "police:test", toward=(0, 4))
+    assert car.b == (0, 1)

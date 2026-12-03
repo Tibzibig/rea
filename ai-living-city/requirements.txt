@@ -1,4 +1,8 @@
 panda3d>=1.10.14
+numpy>=1.26
+# Optionnel : voix françaises des habitants (synthèse vocale locale, hors ligne).
+# Les modèles de voix se téléchargent avec : python tools/download_voices.py
+piper-tts>=1.3
 # Optionnel : conversations des PNJ générées par Claude (sinon, moteur de dialogue local).
 anthropic>=0.70
 # Tests

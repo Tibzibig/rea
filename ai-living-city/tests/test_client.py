@@ -24,3 +24,14 @@ def test_autoplay(tmp_path):
     assert len(report["replies"]) == 3 and all(" : …" not in r for r in report["replies"])
     for shot in report["shots"]:
         assert os.path.getsize(shot) > 20000
+    # Version 2 : interactions, conversations entre habitants, intérieurs, emploi, logement, police.
+    assert len(report["interaction_menu"]) == 7
+    assert all(report["interactions"].values()), report["interactions"]
+    assert report["director"]["local"] + report["director"]["claude"] >= 1
+    assert len(report["npc_conversation"]["lines"]) >= 2
+    assert report["entered_cafe"]
+    assert "Embauché" in report["job_apply"] and "Service commencé" in report["shift_start"]
+    assert report["served"] >= 1 and report["wage_earned"] > 0
+    assert report["exited_by_door"]
+    assert report["entered_home"] and report["slept_minutes"] == 480
+    assert report["police_car_spawned"] and report["police_car_shot"]
