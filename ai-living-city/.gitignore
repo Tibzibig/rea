@@ -4,3 +4,4 @@ __pycache__/
 autoplay_out/
 *.save.json
 voices/
+/humans/

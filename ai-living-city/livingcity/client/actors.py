@@ -30,7 +30,66 @@ def _shade(c, k):
     return tuple(max(0.0, min(1.0, x * k)) for x in c[:3])
 
 
-class HumanView:
+class Overlay:
+    """Nom et bulle de dialogue au-dessus d'un habitant (partagé par tous les modèles d'habitants).
+
+    Attend self.root, self.label = None, self.bubble = None et self._bubble_text = "".
+    """
+
+    def set_label(self, text: str | None) -> None:
+        if not text:
+            if self.label:
+                self.label.hide()
+            return
+        if not self.label:
+            tn = TextNode("label")
+            tn.setAlign(TextNode.ACenter)
+            tn.setTextColor(1, 1, 1, 1)
+            tn.setShadow(0.05, 0.05)
+            tn.setShadowColor(0, 0, 0, 1)
+            self.label = self.root.attachNewNode(tn)
+            self.label.setZ(2.15)
+            self.label.setScale(0.15)
+            self.label.setBillboardPointEye()
+            self.label.setLightOff()
+            self.label.setShaderOff()
+            self.label.setDepthOffset(1)
+        tn = self.label.node()
+        if tn.getText() != text:
+            tn.setText(text)
+        self.label.show()
+
+    def set_bubble(self, text: str) -> None:
+        if text == self._bubble_text:
+            return
+        self._bubble_text = text
+        if not text:
+            if self.bubble:
+                self.bubble.hide()
+            return
+        if not self.bubble:
+            tn = TextNode("bubble")
+            tn.setAlign(TextNode.ACenter)
+            tn.setTextColor(0.05, 0.05, 0.08, 1)
+            tn.setCardColor(1, 1, 0.96, 0.92)
+            tn.setCardAsMargin(0.4, 0.4, 0.25, 0.25)
+            tn.setCardDecal(True)
+            tn.setWordwrap(14)
+            self.bubble = self.root.attachNewNode(tn)
+            self.bubble.setZ(2.5)
+            self.bubble.setScale(0.15)
+            self.bubble.setBillboardPointEye()
+            self.bubble.setLightOff()
+            self.bubble.setShaderOff()
+            self.bubble.setTransparency(TransparencyAttrib.MAlpha)
+            self.bubble.setBin("fixed", 10)
+            self.bubble.setDepthTest(False)
+            self.bubble.setDepthWrite(False)
+        self.bubble.node().setText(text)
+        self.bubble.show()
+
+
+class HumanView(Overlay):
     """Humanoïde articulé détaillé avec postures et expressions."""
 
     def __init__(self, parent: NodePath, app: dict, name: str = "", seed: int | str = 0):
@@ -369,59 +428,6 @@ class HumanView:
         if pose == "wait":
             arms[L].setP(10)
             arms[R].setP(10)
-
-    # ------------------------------------------------------------------ étiquettes
-    def set_label(self, text: str | None) -> None:
-        if not text:
-            if self.label:
-                self.label.hide()
-            return
-        if not self.label:
-            tn = TextNode("label")
-            tn.setAlign(TextNode.ACenter)
-            tn.setTextColor(1, 1, 1, 1)
-            tn.setShadow(0.05, 0.05)
-            tn.setShadowColor(0, 0, 0, 1)
-            self.label = self.root.attachNewNode(tn)
-            self.label.setZ(2.15)
-            self.label.setScale(0.15)
-            self.label.setBillboardPointEye()
-            self.label.setLightOff()
-            self.label.setShaderOff()
-            self.label.setDepthOffset(1)
-        tn = self.label.node()
-        if tn.getText() != text:
-            tn.setText(text)
-        self.label.show()
-
-    def set_bubble(self, text: str) -> None:
-        if text == self._bubble_text:
-            return
-        self._bubble_text = text
-        if not text:
-            if self.bubble:
-                self.bubble.hide()
-            return
-        if not self.bubble:
-            tn = TextNode("bubble")
-            tn.setAlign(TextNode.ACenter)
-            tn.setTextColor(0.05, 0.05, 0.08, 1)
-            tn.setCardColor(1, 1, 0.96, 0.92)
-            tn.setCardAsMargin(0.4, 0.4, 0.25, 0.25)
-            tn.setCardDecal(True)
-            tn.setWordwrap(14)
-            self.bubble = self.root.attachNewNode(tn)
-            self.bubble.setZ(2.5)
-            self.bubble.setScale(0.15)
-            self.bubble.setBillboardPointEye()
-            self.bubble.setLightOff()
-            self.bubble.setShaderOff()
-            self.bubble.setTransparency(TransparencyAttrib.MAlpha)
-            self.bubble.setBin("fixed", 10)
-            self.bubble.setDepthTest(False)
-            self.bubble.setDepthWrite(False)
-        self.bubble.node().setText(text)
-        self.bubble.show()
 
     def destroy(self) -> None:
         self.root.removeNode()

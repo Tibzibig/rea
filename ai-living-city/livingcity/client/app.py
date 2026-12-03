@@ -30,6 +30,7 @@ from ..sim.world import WorldSim  # noqa: E402
 from ..ai.npc_talk import ConversationDirector  # noqa: E402
 from ..sim.life import LifeMixin  # noqa: E402
 from .actors import CarView, HumanView  # noqa: E402
+from .human3d import HumanActor, available_models  # noqa: E402
 from .city_view import build_city  # noqa: E402
 from .interior_view import InteriorView  # noqa: E402
 from .voice import VoiceBank, VoicePlayer  # noqa: E402
@@ -68,7 +69,10 @@ class Game(ShowBase):
         self.player_view = HumanView(self.render, {"height": 1.78, "shirt": (0.95, 0.5, 0.1), "pants": (0.15, 0.2, 0.35),
                                                    "skin": (0.85, 0.68, 0.52), "hair": (0.15, 0.1, 0.07), "hair_style": "short",
                                                    "gender": "m", "player": True}, name="joueur", seed="player")
-        self.npc_views: dict[str, HumanView] = {}
+        self.npc_views: dict[str, HumanView | HumanActor] = {}
+        # Prototypes d'habitants réalistes (MakeHuman) : chacun remplace un habitant de son sexe.
+        self.human_models = available_models() if os.environ.get("LIVINGCITY_HUMANS3D", "1") != "0" else {}
+        self.realistic = self._assign_realistic()
         self.car_views: dict[str, CarView] = {}
         self.beam = box_node("waypoint", 0.6, 0.6, 60, (1, 0.85, 0.2, 0.35), origin=(0.5, 0.5, 0))
         self.beam.reparentTo(self.render)
@@ -681,8 +685,31 @@ class Game(ShowBase):
                     prompt = (prompt + "   |   " if prompt else "") + f"[F] {extra}"
         self.hud.prompt.setText(prompt)
 
-    def _npc_view(self, npc) -> HumanView:
+    def _assign_realistic(self) -> dict[str, str]:
+        """PNJ -> modèle réaliste. LIVINGCITY_PROTO="id_pnj:modèle,…" choisit ; sinon le premier
+        adulte (22-45 ans, par identifiant) du même sexe que chaque modèle."""
+        out: dict[str, str] = {}
+        forced = os.environ.get("LIVINGCITY_PROTO", "")
+        for item in filter(None, forced.split(",")):
+            nid, _, model = item.partition(":")
+            if model in self.human_models:
+                out[nid] = model
+        if forced:
+            return out
+        taken = set()
+        for model, m in self.human_models.items():
+            for npc in sorted(self.world.npcs, key=lambda n: n.id):
+                if npc.id not in taken and npc.gender == m["gender"] and 22 <= npc.age <= 45:
+                    out[npc.id] = model
+                    taken.add(npc.id)
+                    break
+        return out
+
+    def _npc_view(self, npc) -> HumanView | HumanActor:
         view = self.npc_views.get(npc.id)
+        if view is None and npc.id in self.realistic:
+            view = HumanActor(self.render, self.human_models[self.realistic[npc.id]], npc.name, seed=npc.id)
+            self.npc_views[npc.id] = view
         if view is None:
             app = dict(npc.appearance)
             app["gender"] = npc.gender

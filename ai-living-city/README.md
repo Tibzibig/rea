@@ -17,6 +17,8 @@ Tout le contenu est original : ville, personnages, modèles 3D, textures et noms
 
    La deuxième commande télécharge les voix françaises des habitants (environ 200 Mo, une seule fois). Elle est facultative : sans elle, le jeu fonctionne, mais les habitants ne parlent qu'en texte.
 
+   Pour voir les premiers habitants réalistes, lancez aussi une fois `python tools/build_humans.py` (environ 300 Mo à télécharger, puis une minute de construction). C'est facultatif : sans cette commande, tous les habitants gardent leur apparence simplifiée.
+
    Vous pouvez aussi demander à votre agent de le faire pour vous.
 
 Par défaut, les habitants répondent avec le **moteur de dialogue local**, qui fonctionne sans Internet. Pour des conversations vraiment libres avec Claude, connectez-vous une fois avec `ant auth login` (ou définissez la variable `ANTHROPIC_API_KEY`), puis relancez le jeu. Le coin supérieur droit de l'écran indique le moteur utilisé.
@@ -47,6 +49,12 @@ En conversation, tapez votre phrase puis Entrée. Exemples : « Salut, je m'appe
 Pour gagner de l'argent, prenez une livraison au **Dépôt Rapide Express**, ou faites-vous embaucher : entrez dans un café, un bar, une supérette, le dépôt ou le garage, appuyez sur E et choisissez « Postuler ». Pendant votre service, les commandes des clients s'affichent en haut à droite : appuyez sur E pour les servir. Pour sortir d'un bâtiment, marchez vers la porte.
 
 Pour dormir, louez un studio dans un immeuble (E devant la porte), puis entrez-y. Si vous êtes recherché, fuyez la police ou payez l'amende au commissariat.
+
+## Habitants réalistes (prototype)
+
+Deux habitants de la ville, une femme et un homme, ont désormais un vrai corps humain en 3D : visage détaillé, yeux, sourcils, cils et dents, cheveux, vêtements et chaussures texturés. Ils ont un squelette de 163 os et 14 animations : debout, attente, marche, course, assis sur un banc (en silence ou en parlant), couché, blessé, salut de la main, téléphone à l'oreille, dispute, travail, conversation, coup de poing. La vitesse de la marche suit leur vitesse réelle, et le passage d'une animation à l'autre se fait en fondu. Leur visage prend 9 expressions selon leur émotion (neutre, joyeux, amusé, triste, en colère, surpris, effrayé, méfiant, gêné). Ils clignent des yeux, et leur bouche bouge quand ils parlent. Les 258 autres habitants gardent pour l'instant leur apparence simplifiée.
+
+Les modèles sont construits sur votre ordinateur par `python tools/build_humans.py`, à partir des ressources de la communauté MakeHuman, publiées sous licence **CC0** (domaine public) : maillage, morphologies, squelette et unités d'expression du dépôt `makehumancommunity/makehuman`, puis peaux, cheveux, vêtements, yeux et dents du pack « makehuman_system_assets_cc0 ». Ces ressources ne sont pas incluses dans ce dépôt. Les fichiers générés vont dans `humans/`. `python tools/showcase_humans.py dossier_de_sortie` montre ces habitants dans le parc et prend des captures.
 
 ## Nouveautés de la version 2
 
@@ -166,7 +174,7 @@ La réputation découle des relations de tous ceux qui vous connaissent, pondér
 
 ## Réglages
 
-Variables d'environnement facultatives : `LIVINGCITY_POPULATION` (260), `LIVINGCITY_BLOCKS` (5), `LIVINGCITY_CARS` (22), `LIVINGCITY_TIME_SCALE` (20 secondes de jeu par seconde réelle), `LIVINGCITY_SEED`, `LIVINGCITY_PLAYER_NAME`, `LIVINGCITY_SHADOWS=1` (ombres, nécessite une carte graphique), `LIVINGCITY_AI_PROVIDER` (`auto`, `claude` ou `offline`), `LIVINGCITY_AI_MODEL` (`claude-opus-5-5`), `LIVINGCITY_AI_EFFORT` (`low`), `LIVINGCITY_VOICE=0` (couper les voix), `LIVINGCITY_VOICES` (dossier des voix, par défaut `voices/`), `LIVINGCITY_AUDIO=0` (aucune sortie son), `LIVINGCITY_LOWGFX=1` (désactive le relief des textures pour les ordinateurs modestes).
+Variables d'environnement facultatives : `LIVINGCITY_POPULATION` (260), `LIVINGCITY_BLOCKS` (5), `LIVINGCITY_CARS` (22), `LIVINGCITY_TIME_SCALE` (20 secondes de jeu par seconde réelle), `LIVINGCITY_SEED`, `LIVINGCITY_PLAYER_NAME`, `LIVINGCITY_SHADOWS=1` (ombres, nécessite une carte graphique), `LIVINGCITY_AI_PROVIDER` (`auto`, `claude` ou `offline`), `LIVINGCITY_AI_MODEL` (`claude-opus-5-5`), `LIVINGCITY_AI_EFFORT` (`low`), `LIVINGCITY_VOICE=0` (couper les voix), `LIVINGCITY_VOICES` (dossier des voix, par défaut `voices/`), `LIVINGCITY_AUDIO=0` (aucune sortie son), `LIVINGCITY_LOWGFX=1` (désactive le relief des textures pour les ordinateurs modestes), `LIVINGCITY_HUMANS` (dossier des habitants réalistes, par défaut `humans/`), `LIVINGCITY_HUMANS3D=0` (garder l'apparence simplifiée pour tous), `LIVINGCITY_PROTO` (choisir quels habitants deviennent réalistes : `npc:12:proto_f,npc:40:proto_m`).
 
 ### Voix : provenance et licences
 
@@ -181,9 +189,12 @@ python -m pytest tests/
 
 Le test `tests/test_client.py` lance une vraie partie scriptée : arrivée, rencontre, dialogue, fiche, conduite, interactions, conversation entre habitants, gros plan, intérieur du café, embauche et service, sortie par la porte, location et sommeil, voiture de police, carte, nuit, sauvegarde et chargement. Il prend des captures d'écran. Sous Linux sans écran, il utilise `xvfb-run`. Vous pouvez lancer cette démonstration vous-même avec `python tools/autoplay.py dossier_de_sortie`.
 
+`tests/test_humans.py` vérifie les habitants réalistes : le choix des animations, le squelette, les appuis au sol pendant la marche, la position des mains (oreille, au-dessus de la tête) et du bassin (banc), le mouvement de la mâchoire, l'interface du modèle dans le jeu et la démonstration dans le parc. Les tests qui demandent les ressources MakeHuman ou les modèles construits sont ignorés tant que `tools/build_humans.py` n'a pas été lancé.
+
 ## Limites connues
 
-- Tout est généré par le code, sans modèles 3D d'artiste : les personnages restent stylisés et les animations sont procédurales.
+- Seuls deux habitants sont réalistes pour l'instant (prototype). Chacun coûte environ 11 ms par image sur un rendu logiciel, sans carte graphique : remplacer les 260 demandera des niveaux de détail (modèle allégé au loin).
+- Les animations des habitants réalistes sont calculées par le code sur leur squelette, pas enregistrées en capture de mouvement. Les autres habitants, les bâtiments et les voitures restent stylisés.
 - Le moteur local comprend des intentions courantes. Pour des conversations vraiment libres, il faut Claude.
 - Chaque bâtiment a une seule pièce visitable ; les étages ne le sont pas.
 - Seules les voix sont sonorisées : pas encore de bruitages ni de musique.
