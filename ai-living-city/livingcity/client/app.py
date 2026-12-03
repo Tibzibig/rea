@@ -30,7 +30,7 @@ from ..sim.world import WorldSim  # noqa: E402
 from ..ai.npc_talk import ConversationDirector  # noqa: E402
 from ..sim.life import LifeMixin  # noqa: E402
 from .actors import CarView, HumanView  # noqa: E402
-from .human3d import HumanActor, available_models  # noqa: E402
+from .human3d import HumanActor, assign_models, available_models  # noqa: E402
 from .city_view import build_city  # noqa: E402
 from .interior_view import InteriorView  # noqa: E402
 from .voice import VoiceBank, VoicePlayer  # noqa: E402
@@ -686,24 +686,9 @@ class Game(ShowBase):
         self.hud.prompt.setText(prompt)
 
     def _assign_realistic(self) -> dict[str, str]:
-        """PNJ -> modèle réaliste. LIVINGCITY_PROTO="id_pnj:modèle,…" choisit ; sinon le premier
-        adulte (22-45 ans, par identifiant) du même sexe que chaque modèle."""
-        out: dict[str, str] = {}
-        forced = os.environ.get("LIVINGCITY_PROTO", "")
-        for item in filter(None, forced.split(",")):
-            nid, _, model = item.partition(":")
-            if model in self.human_models:
-                out[nid] = model
-        if forced:
-            return out
-        taken = set()
-        for model, m in self.human_models.items():
-            for npc in sorted(self.world.npcs, key=lambda n: n.id):
-                if npc.id not in taken and npc.gender == m["gender"] and 22 <= npc.age <= 45:
-                    out[npc.id] = model
-                    taken.add(npc.id)
-                    break
-        return out
+        """PNJ -> modèle réaliste (voir human3d.assign_models)."""
+        return assign_models(self.world.npcs, self.human_models, os.environ.get("LIVINGCITY_PROTO", ""),
+                             os.environ.get("LIVINGCITY_HUMANS_ENABLE", ""))
 
     def _npc_view(self, npc) -> HumanView | HumanActor:
         view = self.npc_views.get(npc.id)

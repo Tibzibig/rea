@@ -1,7 +1,8 @@
 """Démonstration des habitants réalistes dans la ville (captures d'écran et contrôles).
 
-Usage : xvfb-run -a python tools/showcase_humans.py DOSSIER_SORTIE
-Prérequis : python tools/build_humans.py (modèles MakeHuman construits dans humans/).
+Usage : LIVINGCITY_HUMANS_ENABLE=proto_f,proto_m xvfb-run -a python tools/showcase_humans.py DOSSIER_SORTIE
+Prérequis : python tools/build_humans.py (modèles MakeHuman construits dans humans/). Les prototypes
+sont désactivés par défaut dans le jeu : LIVINGCITY_HUMANS_ENABLE les attribue.
 
 La simulation est mise en pause pendant les prises de vue : on place l'habitante prototype et on
 lui donne chaque posture ou émotion, exactement comme le ferait la simulation (npc.pose, npc.moving,

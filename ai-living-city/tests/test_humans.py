@@ -189,7 +189,10 @@ def test_showcase_in_city(tmp_path):
     cmd = [sys.executable, os.path.join(ROOT, "tools", "showcase_humans.py"), str(tmp_path)]
     if not os.environ.get("DISPLAY"):
         cmd = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24"] + cmd
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    # Les prototypes sont désactivés par défaut : on les active pour leur démonstration.
+    env = dict(os.environ, LIVINGCITY_HUMANS_ENABLE="proto_f,proto_m")
+    env.pop("LIVINGCITY_PROTO", None)
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=900, env=env)
     assert out.returncode == 0, out.stderr[-3000:]
     r = json.load(open(tmp_path / "report.json", encoding="utf-8"))
     assert r["checks"] == {"view_is_realistic": True, "male_is_realistic": True}

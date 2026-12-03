@@ -35,9 +35,69 @@ class Pose:
         self.rot[bone] = self.rot[bone] @ C if bone in self.rot else C
 
 
+@dataclass(frozen=True)
+class BoneMap:
+    """Rôle de chaque os pour un type de squelette (les animations sont décrites par rôles).
+
+    Les noms d'os latéraux s'écrivent side_fmt.format(b=nom, s=sides[côté]).
+    Les poids (k) répartissent une rotation sur plusieurs os d'une même chaîne.
+    """
+    sides: tuple                       # (code gauche, code droit)
+    side_fmt: str
+    root: str                          # racine : tout le corps tourne autour (couché)
+    hips: str                          # rotation du buste au-dessus du bassin
+    head: str                          # os de la tête ; ses enfants forment le visage
+    spine: tuple                       # ((os, k), …) du bas vers le haut
+    neck_head: tuple                   # ((os, k), …)
+    shoulder: str | None
+    upperarm: str
+    upperarm_twist: str
+    upperarm_last: str                 # dernier segment du bras (calcul du coude au repos)
+    forearm: tuple                     # ((os, k), …)
+    wrist: str
+    thigh: str
+    shin: tuple                        # ((os, k), …)
+    foot: str
+    toe: str
+    fingers: bool = False
+    arm_down: tuple | None = None      # (épaule, bras) en degrés pour ramener les bras le long du corps
+    # Gestes visant un point précis (main à l'oreille, main au-dessus de la tête) : angles du bras
+    # mesurés sur chaque squelette, car ses proportions et sa pose de repos les changent.
+    arm_targets: dict = field(default_factory=lambda: {
+        "wave": dict(raise_side=160, forward=0, elbow=35, twist=-20),
+        "phone": dict(raise_side=70, forward=75, elbow=150, twist=0),
+    })
+
+    def side(self, base: str, side: str) -> str:
+        return self.side_fmt.format(b=base, s=self.sides[0 if side == "L" else 1])
+
+
+MAKEHUMAN = BoneMap(
+    sides=("L", "R"), side_fmt="{b}.{s}", root="root", hips="spine05", head="head",
+    spine=(("spine04", 0.2), ("spine03", 0.3), ("spine02", 0.3), ("spine01", 0.2)),
+    neck_head=(("neck01", 0.3), ("neck02", 0.2), ("head", 0.5)),
+    shoulder="shoulder01", upperarm="upperarm01", upperarm_twist="upperarm02", upperarm_last="upperarm02",
+    forearm=(("lowerarm01", 0.5), ("lowerarm02", 0.5)), wrist="wrist",
+    thigh="upperleg01", shin=(("lowerleg01", 0.5), ("lowerleg02", 0.5)), foot="foot", toe="toe1-1",
+    fingers=True, arm_down=(6, 36))
+
+# Squelette « humanoïde » à 24 os (Meshy, et la plupart des squelettes de type Mixamo sans doigts).
+HUMANOID24 = BoneMap(
+    sides=("Left", "Right"), side_fmt="{s}{b}", root="Hips", hips="Spine02", head="Head",
+    spine=(("Spine02", 0.3), ("Spine01", 0.35), ("Spine", 0.35)),
+    neck_head=(("neck", 0.45), ("Head", 0.55)),
+    shoulder="Shoulder", upperarm="Arm", upperarm_twist="Arm", upperarm_last="Arm",
+    forearm=(("ForeArm", 1.0),), wrist="Hand",
+    thigh="UpLeg", shin=(("Leg", 1.0),), foot="Foot", toe="ToeBase",
+    # Recherche sur le personnage Meshy : main à 1 cm de l'oreille ; main 4 cm au-dessus du crâne, coude fléchi.
+    arm_targets={"wave": dict(raise_side=130, forward=0, elbow=70, twist=60),
+                 "phone": dict(raise_side=50, forward=90, elbow=130, twist=0)})
+
+
 class Rig:
-    def __init__(self, sk: mh.Skeleton):
+    def __init__(self, sk: mh.Skeleton, bones: BoneMap = MAKEHUMAN):
         self.sk = sk
+        self.bones = bones
         self.G = rest_globals(sk)
         self.L = rest_locals(sk, self.G)
         self.R = {n: self.G[n][:3, :3] for n in sk.names}
@@ -46,7 +106,7 @@ class Rig:
             if sk.parent[n]:
                 kids[sk.parent[n]].append(n)
         self.children = kids
-        self.face_bones = list(kids["head"])
+        self.face_bones = list(kids[bones.head])
         face = set()
         stack = list(self.face_bones)
         while stack:
@@ -98,19 +158,30 @@ class Rig:
 
 
 # ====================================================================== corps
-def _side(name: str, side: str) -> str:
-    return f"{name}.{side}"
-
-
 class Body:
-    """Constructeur de poses du corps, avec symétrie gauche/droite."""
+    """Constructeur de poses du corps par rôles d'os, avec symétrie gauche/droite."""
 
     def __init__(self, rig: Rig):
         self.rig = rig
-        # Au repos (pose en « A »), le coude MakeHuman est déjà fléchi : on en tient compte pour que
-        # « elbow » soit l'angle réel du coude (0 = bras tendu).
-        ua, la = rig.R["upperarm02.L"][:, 1], rig.R["lowerarm01.L"][:, 1]
+        bm = self.bm = rig.bones
+        # Au repos, le coude est souvent déjà fléchi : on en tient compte pour que « elbow » soit
+        # l'angle réel du coude (0 = bras tendu).
+        ua, la = rig.R[bm.side(bm.upperarm_last, "L")][:, 1], rig.R[bm.side(bm.forearm[0][0], "L")][:, 1]
         self.rest_elbow = math.degrees(math.acos(float(np.clip(np.dot(ua, la), -1, 1))))
+        if bm.arm_down is not None:
+            self.arm_down = bm.arm_down
+        else:
+            # Écart du bras au repos (pose en « A » ou en « T ») mesuré dans le plan frontal.
+            d = rig.R[bm.side(bm.upperarm, "L")][:, 1]
+            abd = math.degrees(math.atan2(d[0], -d[2]))
+            self.arm_down = (0.0, abd - 3.0)
+
+    def bone(self, role: str, side: str | None = None) -> str:
+        """Nom réel de l'os pour un rôle simple (« wrist », « root »…) ou un nom de base latéral."""
+        base = getattr(self.bm, role, role)
+        if isinstance(base, tuple):
+            base = base[0][0]
+        return self.bm.side(base, side) if side else base
 
     def _axis(self, axis, side):
         a = np.asarray(axis, dtype=float)
@@ -122,12 +193,13 @@ class Body:
 
     def world(self, p: Pose, bone, axis, deg, side=None):
         if side:
-            p.add(_side(bone, side), self.rig.world(_side(bone, side), self._axis(axis, side), self._deg(axis, deg, side)))
+            name = self.bm.side(bone, side)
+            p.add(name, self.rig.world(name, self._axis(axis, side), self._deg(axis, deg, side)))
         else:
             p.add(bone, self.rig.world(bone, axis, deg))
 
     def bend(self, p: Pose, bone, deg, toward, side=None):
-        name = _side(bone, side) if side else bone
+        name = self.bm.side(bone, side) if side else bone
         tw = self._axis(toward, side) if side else np.asarray(toward, float)
         p.add(name, self.rig.bend(name, deg, tw))
 
@@ -135,20 +207,25 @@ class Body:
     def arm(self, p: Pose, side: str, raise_side=0.0, forward=0.0, elbow=10.0, twist=0.0, wrist=0.0):
         """raise_side : écart du bras par rapport au corps (0 = le long du corps, 90 = à l'horizontale).
         forward : bras vers l'avant (degrés). elbow : flexion du coude vers l'avant."""
-        # Pose de repos en « A » : le bras part à ~45° du corps ; on le ramène le long du corps.
-        self.world(p, "shoulder01", Y, 6, side)
-        self.world(p, "upperarm01", Y, 36 - raise_side, side)
+        bm = self.bm
+        # Pose de repos en « A » : on ramène d'abord le bras le long du corps.
+        sh, ua = self.arm_down
+        if bm.shoulder and sh:
+            self.world(p, bm.shoulder, Y, sh, side)
+        self.world(p, bm.upperarm, Y, ua - raise_side, side)
         if forward:
-            self.world(p, "upperarm01", X, -forward, side)
+            self.world(p, bm.upperarm, X, -forward, side)
         if twist:
-            self.world(p, "upperarm02", Z, twist, side)
+            self.world(p, bm.upperarm_twist, Z, twist, side)
         e = elbow - self.rest_elbow
-        self.bend(p, "lowerarm01", e * 0.5, FWD + 0.4 * UP, side)
-        self.bend(p, "lowerarm02", e * 0.5, FWD + 0.4 * UP, side)
+        for b, k in bm.forearm:
+            self.bend(p, b, e * k, FWD + 0.4 * UP, side)
         if wrist:
-            self.bend(p, "wrist", wrist, FWD, side)
+            self.bend(p, bm.wrist, wrist, FWD, side)
 
     def hand(self, p: Pose, side: str, curl=18.0, thumb=10.0):
+        if not self.bm.fingers:
+            return                                    # squelette sans doigts : mains figées
         palm = np.array([-0.55, -0.15, -0.8])
         for f in range(2, 6):
             for j in (1, 2, 3):
@@ -158,19 +235,20 @@ class Body:
 
     def leg(self, p: Pose, side: str, hip=0.0, knee=0.0, ankle=0.0, spread=0.0):
         """hip : cuisse vers l'avant ; knee : flexion du genou ; ankle : pointe du pied vers le haut."""
+        bm = self.bm
         if spread:
-            self.world(p, "upperleg01", Y, spread, side)
+            self.world(p, bm.thigh, Y, spread, side)
         if hip:
-            self.world(p, "upperleg01", X, -hip, side)
+            self.world(p, bm.thigh, X, -hip, side)
         if knee:
-            self.bend(p, "lowerleg01", knee * 0.5, BACK, side)
-            self.bend(p, "lowerleg02", knee * 0.5, BACK, side)
+            for b, k in bm.shin:
+                self.bend(p, b, knee * k, BACK, side)
         if ankle:
-            self.world(p, "foot", X, -ankle, side)
+            self.world(p, bm.foot, X, -ankle, side)
 
     def spine(self, p: Pose, lean=0.0, turn=0.0, side_bend=0.0):
         """lean : buste vers l'avant ; turn : rotation vers la gauche ; side_bend : inclinaison."""
-        for b, k in (("spine04", 0.2), ("spine03", 0.3), ("spine02", 0.3), ("spine01", 0.2)):
+        for b, k in self.bm.spine:
             if lean:
                 self.world(p, b, X, lean * k)          # os dirigés vers le haut : +X penche vers l'avant
             if turn:
@@ -180,7 +258,7 @@ class Body:
 
     def head(self, p: Pose, nod=0.0, turn=0.0, tilt=0.0):
         """nod : tête qui penche vers l'avant ; turn : regarde à gauche ; tilt : penche vers l'épaule gauche."""
-        for b, k in (("neck01", 0.3), ("neck02", 0.2), ("head", 0.5)):
+        for b, k in self.bm.neck_head:
             if nod:
                 self.world(p, b, X, nod * k)
             if turn:
@@ -190,17 +268,19 @@ class Body:
 
     def hips(self, p: Pose, turn=0.0, tilt=0.0):
         if turn:
-            self.world(p, "spine05", Z, turn)
+            self.world(p, self.bm.hips, Z, turn)
         if tilt:
-            self.world(p, "root", Y, tilt)
+            self.world(p, self.bm.root, Y, tilt)
 
 
 def _ground(rig: Rig, pose: Pose) -> float:
     return ground_height(rig, rig.globals(pose))
 
 
-def ground_height(rig: Rig, g: dict, bones=("foot.L", "foot.R", "toe1-1.L", "toe1-1.R")) -> float:
+def ground_height(rig: Rig, g: dict) -> float:
     """Point le plus bas des pieds (talon, cheville ou orteils) pour des matrices globales données."""
+    bm = rig.bones
+    bones = (bm.side(bm.foot, "L"), bm.side(bm.foot, "R"), bm.side(bm.toe, "L"), bm.side(bm.toe, "R"))
     zs = []
     for b in bones:
         if b in g:
@@ -283,7 +363,7 @@ def anim_lie(b: Body, t: float, injured=False) -> Pose:
     p = Pose()
     w = 2 * math.pi * t
     br = math.sin(2 * w) * (2.5 if injured else 1.0)
-    b.world(p, "root", X, -90)                 # sur le dos, la tête vers l'arrière (+Y)
+    b.world(p, b.bone("root"), X, -90)                 # sur le dos, la tête vers l'arrière (+Y)
     b.arm(p, "L", raise_side=10, elbow=10)
     if injured:
         b.arm(p, "R", raise_side=60, forward=-10, elbow=80, twist=-90)   # main sur le ventre (recherche)
@@ -305,8 +385,8 @@ def anim_wave(b: Body, t: float) -> Pose:
     w = 2 * math.pi * t
     b.arm(p, "L", raise_side=4, forward=3, elbow=12)
     # Angles mesurés sur le squelette : main ~20 cm au-dessus de la base du crâne, à côté de la tête.
-    b.arm(p, "R", raise_side=160, forward=0, elbow=35, twist=-20)
-    b.world(p, "lowerarm01.R", Y, 20 * math.sin(2 * w))   # l'avant-bras va et vient
+    b.arm(p, "R", **b.bm.arm_targets["wave"])
+    b.world(p, b.bone("forearm", "R"), Y, 20 * math.sin(2 * w))   # l'avant-bras va et vient
     b.hand(p, "L")
     b.hand(p, "R", curl=4, thumb=0)
     b.head(p, turn=-6, tilt=-4)
@@ -331,8 +411,8 @@ def anim_phone(b: Body, t: float) -> Pose:
     p = Pose()
     w = 2 * math.pi * t
     b.arm(p, "L", raise_side=4, forward=3, elbow=12)
-    b.arm(p, "R", raise_side=70, forward=75, elbow=150, twist=0)      # main à l'oreille (recherche)
-    b.bend(p, "wrist.R", 30, BACK)
+    b.arm(p, "R", **b.bm.arm_targets["phone"])                       # main à l'oreille (recherche)
+    b.bend(p, b.bone("wrist", "R"), 30, BACK)
     b.hand(p, "L")
     b.hand(p, "R", curl=45, thumb=25)
     b.head(p, tilt=-12, turn=math.sin(w) * 10, nod=3)
@@ -397,6 +477,29 @@ BODY_ANIMS = {
     "work": (anim_work, 2.0, True),
     "talk": (anim_talk, 3.0, True),
 }
+
+
+def anim_turn(b: Body, t: float, direction: float = 1.0) -> Pose:
+    """Piétinement sur place pendant une rotation du corps (le jeu fait tourner l'habitant).
+    direction = +1 : vers sa gauche ; -1 : vers sa droite. Le buste et le regard devancent le bassin."""
+    p = Pose()
+    w = 2 * math.pi * t
+    for side, ph in (("L", 0.0), ("R", math.pi)):
+        lift = max(0.0, math.sin(w + ph))
+        b.leg(p, side, hip=16 * lift, knee=30 * lift, ankle=-8 * lift)
+        b.arm(p, side, raise_side=5, forward=4 - 6 * math.sin(w + ph), elbow=16)
+        b.hand(p, side, curl=18)
+    b.spine(p, turn=6 * direction, lean=2)
+    b.head(p, turn=12 * direction, nod=2)
+    b.hips(p, tilt=2 * math.sin(w))
+    return p
+
+
+# Animations propres aux personnages importés (les prototypes MakeHuman n'en ont pas besoin).
+EXTRA_ANIMS = {
+    "turn_left": (lambda b, t: anim_turn(b, t, 1.0), 1.0, True),
+    "turn_right": (lambda b, t: anim_turn(b, t, -1.0), 1.0, True),
+}
 # Vitesse au sol des cycles (m/s) : la vitesse de lecture suit la vitesse réelle de l'habitant.
 CYCLE_SPEED = {"walk": 1.35, "run": 3.6}
 SIT_HIP_HEIGHT = 0.44         # bassin d'un habitant assis (fesses sur un banc à ~0,5 m)
@@ -404,11 +507,11 @@ SIT_HIP_HEIGHT = 0.44         # bassin d'un habitant assis (fesses sur un banc �
 
 def bake_body(rig: Rig, name: str) -> tuple[list, int]:
     """Images clés d'une animation du corps : os -> matrice locale (le visage reste au repos)."""
-    fn, length, grounded = BODY_ANIMS[name]
+    fn, length, grounded = BODY_ANIMS[name] if name in BODY_ANIMS else EXTRA_ANIMS[name]
     b = Body(rig)
     n = max(2, int(round(length * FPS)))
     rest_ground = _ground(rig, Pose())
-    hip_h = rig.G["root"][2, 3] - rest_ground
+    hip_h = rig.G[rig.bones.root][2, 3] - rest_ground
     frames = []
     for i in range(n):
         p = fn(b, i / n)

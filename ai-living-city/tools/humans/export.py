@@ -28,6 +28,7 @@ class Part:
     two_sided: bool = False
     bin_order: int = 0
     color: tuple = (1.0, 1.0, 1.0, 1.0)
+    normal_map: str | None = None    # carte de relief (espace tangent) ; nécessite tangentes et binormales
 
 
 @dataclass
@@ -125,12 +126,13 @@ def write_egg(asm: Assembly, path: str, char_name: str = "human") -> None:
     out = ["<CoordinateSystem> { Z-up }", ""]
     texs = {}
     for p in asm.parts:
-        if p.texture and p.texture not in texs:
-            tname = f"tex{len(texs)}"
-            texs[p.texture] = tname
-            rel = os.path.relpath(p.texture, os.path.dirname(path)).replace(os.sep, "/")
-            out.append(f'<Texture> {tname} {{ "{rel}" <Scalar> minfilter {{ linear_mipmap_linear }} '
-                       f'<Scalar> magfilter {{ linear }} <Scalar> anisotropic-degree {{ 4 }} }}')
+        for tex, extra in ((p.texture, ""), (p.normal_map, "<Scalar> envtype { normal } ")):
+            if tex and tex not in texs:
+                tname = f"tex{len(texs)}"
+                texs[tex] = tname
+                rel = os.path.relpath(tex, os.path.dirname(path)).replace(os.sep, "/")
+                out.append(f'<Texture> {tname} {{ "{rel}" {extra}<Scalar> minfilter {{ linear_mipmap_linear }} '
+                           f'<Scalar> magfilter {{ linear }} <Scalar> anisotropic-degree {{ 4 }} }}')
     out.append(f"<Group> {char_name} {{")
     out.append("  <Dart> { 1 }")
     # Maillages
@@ -147,6 +149,8 @@ def write_egg(asm: Assembly, path: str, char_name: str = "human") -> None:
         attrs = ""
         if p.texture:
             attrs += f"<TRef> {{ {texs[p.texture]} }} "
+        if p.normal_map:
+            attrs += f"<TRef> {{ {texs[p.normal_map]} }} "
         if p.color != (1.0, 1.0, 1.0, 1.0):
             attrs += "<RGBA> { " + " ".join(_fmt(c) for c in p.color) + " } "
         if p.two_sided:
@@ -242,3 +246,21 @@ def write_anim_egg(sk: mh.Skeleton, frames: list, fps: int, path: str, char_name
     out += ["    }", "  }", "}"]
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(out) + "\n")
+
+
+def egg_to_bam(egg: str, bam: str) -> None:
+    """Convertit un fichier EGG en BAM (chargement rapide). Les tangentes et binormales nécessaires
+    aux cartes de relief sont calculées ici, à partir des normales et des UV."""
+    from panda3d.core import DSearchPath, Filename, NodePath, loadPrcFileData
+    from panda3d.egg import EggData, loadEggData
+    loadPrcFileData("", "load-display none\naudio-library-name null")
+    data = EggData()
+    fn = Filename.fromOsSpecific(egg)
+    if not data.read(fn):
+        raise RuntimeError(f"Panda3D ne peut pas lire {egg}")
+    data.resolveFilenames(DSearchPath(fn.getDirname()))     # textures relatives au fichier EGG
+    data.recomputeTangentBinormalAuto()
+    node = loadEggData(data)
+    if node is None:
+        raise RuntimeError(f"Panda3D ne peut pas charger {egg}")
+    NodePath(node).writeBamFile(Filename.fromOsSpecific(bam))

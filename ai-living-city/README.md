@@ -50,9 +50,31 @@ Pour gagner de l'argent, prenez une livraison au **Dépôt Rapide Express**, ou 
 
 Pour dormir, louez un studio dans un immeuble (E devant la porte), puis entrez-y. Si vous êtes recherché, fuyez la police ou payez l'amende au commissariat.
 
+## Premier habitant importé (personnage FBX)
+
+Un habitant de la ville, Florian Duval (30 ans, juriste), a maintenant l'apparence d'un personnage 3D réaliste fourni sous forme de fichier FBX : 1,80 m, veste noire, jean et baskets, avec la texture de couleur et la texture de relief d'origine. Il garde toute sa vie d'habitant : emploi du temps, travail, repas, sommeil chez lui, rencontres, conversations, souvenirs, relations et personnalité. Seule son apparence change.
+
+Il a 16 animations : debout, attente, marche, course, piétinement quand il se tourne sur place (vers la gauche ou la droite), assis sur un banc (en silence ou en parlant), couché, blessé, salut de la main, téléphone à l'oreille, dispute, travail, conversation et coup de poing. Sa tête et ses bras bougent dans chacune d'elles.
+
+Ce personnage n'a ni os pour le visage ni doigts. Son visage ne change donc pas d'expression, sa bouche ne bouge pas quand il parle et ses mains restent ouvertes. Ses émotions ne se voient que par la posture de sa tête et de son corps.
+
+**Pour l'installer** (le fichier du personnage n'est pas inclus dans ce dépôt) :
+
+```
+python tools/import_character.py "chemin/vers/le_personnage.fbx"
+```
+
+Relancez ensuite le jeu. Vous pouvez aussi demander à votre agent de lancer cette commande pour vous. Le modèle construit va dans `humans/meshy_m/`.
+
+Le fichier vient d'un générateur de personnages en ligne (Meshy). Avant de partager ou de vendre le jeu avec ce personnage, vérifiez que votre licence vous y autorise, et que le visage ne ressemble pas à une personne réelle.
+
+Détails techniques : `tools/import_character.py --help` décrit les options (nom, taille, sexe, taille des textures). `python tools/showcase_resident.py dossier_de_sortie` suit cet habitant dans la ville et prend des captures. Avec `--bench`, il mesure le temps d'image.
+
 ## Habitants réalistes (prototype)
 
-Deux habitants de la ville, une femme et un homme, ont désormais un vrai corps humain en 3D : visage détaillé, yeux, sourcils, cils et dents, cheveux, vêtements et chaussures texturés. Ils ont un squelette de 163 os et 14 animations : debout, attente, marche, course, assis sur un banc (en silence ou en parlant), couché, blessé, salut de la main, téléphone à l'oreille, dispute, travail, conversation, coup de poing. La vitesse de la marche suit leur vitesse réelle, et le passage d'une animation à l'autre se fait en fondu. Leur visage prend 9 expressions selon leur émotion (neutre, joyeux, amusé, triste, en colère, surpris, effrayé, méfiant, gêné). Ils clignent des yeux, et leur bouche bouge quand ils parlent. Les 258 autres habitants gardent pour l'instant leur apparence simplifiée.
+Les deux prototypes MakeHuman ci-dessous restent disponibles, mais ils sont **désactivés par défaut**. Pour les remettre dans la ville, lancez le jeu avec `LIVINGCITY_HUMANS_ENABLE=proto_f,proto_m`. `LIVINGCITY_PROTO="npc:12:proto_f"` attribue un modèle à un habitant précis.
+
+Deux habitants de la ville, une femme et un homme, ont désormais un vrai corps humain en 3D : visage détaillé, yeux, sourcils, cils et dents, cheveux, vêtements et chaussures texturés. Ils ont un squelette de 163 os et 14 animations : debout, attente, marche, course, assis sur un banc (en silence ou en parlant), couché, blessé, salut de la main, téléphone à l'oreille, dispute, travail, conversation, coup de poing. La vitesse de la marche suit leur vitesse réelle, et le passage d'une animation à l'autre se fait en fondu. Leur visage prend 9 expressions selon leur émotion (neutre, joyeux, amusé, triste, en colère, surpris, effrayé, méfiant, gêné). Ils clignent des yeux, et leur bouche bouge quand ils parlent. Les autres habitants gardent pour l'instant leur apparence simplifiée.
 
 Les modèles sont construits sur votre ordinateur par `python tools/build_humans.py`, à partir des ressources de la communauté MakeHuman, publiées sous licence **CC0** (domaine public) : maillage, morphologies, squelette et unités d'expression du dépôt `makehumancommunity/makehuman`, puis peaux, cheveux, vêtements, yeux et dents du pack « makehuman_system_assets_cc0 ». Ces ressources ne sont pas incluses dans ce dépôt. Les fichiers générés vont dans `humans/`. `python tools/showcase_humans.py dossier_de_sortie` montre ces habitants dans le parc et prend des captures.
 
@@ -89,7 +111,7 @@ Les modèles sont construits sur votre ordinateur par `python tools/build_humans
 | Secours hors ligne | Moteur de dialogue local | Le jeu reste jouable sans clé ni réseau. |
 | Tests | `pytest`, plus une partie scriptée avec captures d'écran | Chaque système est vérifié, y compris le jeu 3D complet. |
 
-Tout est procédural : la géométrie et les textures sont générées au lancement, sans fichier de modèle externe.
+Tout est procédural : la géométrie et les textures sont générées au lancement. Seuls les habitants réalistes facultatifs utilisent des modèles externes, construits sur votre ordinateur dans `humans/`.
 
 ### Structure des fichiers
 
