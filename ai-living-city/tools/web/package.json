@@ -1,0 +1,9 @@
+{
+  "name": "livingcity-viewer",
+  "private": true,
+  "description": "Visionneuse web des habitants importés (compilée en un seul fichier HTML par tools/export_viewer.py)",
+  "devDependencies": {
+    "esbuild": "0.24.0",
+    "three": "0.170.0"
+  }
+}

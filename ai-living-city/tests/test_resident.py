@@ -242,3 +242,82 @@ def test_resident_in_city(tmp_path):
     assert t["memories_about_player"]
     for shot in r["shots"]:
         assert os.path.getsize(shot) > 20000
+
+
+# ---------------------------------------------------------------------- visionneuse web
+def _glb(data: bytes):
+    import struct
+    assert data[:4] == b"glTF" and struct.unpack("<I", data[8:12])[0] == len(data)
+    jl = struct.unpack("<I", data[12:16])[0]
+    gltf = json.loads(data[20:20 + jl])
+    binary = data[20 + jl + 8:]
+    sizes = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
+    types = {5126: np.float32, 5125: np.uint32, 5123: np.uint16}
+
+    def acc(i):
+        a = gltf["accessors"][i]
+        v = gltf["bufferViews"][a["bufferView"]]
+        n = a["count"] * sizes[a["type"]]
+        return np.frombuffer(binary, types[a["componentType"]], n, v["byteOffset"]).reshape(a["count"], -1)
+    return gltf, acc
+
+
+def _trs(t, q):
+    x, y, z, w = q
+    M = np.eye(4)
+    M[:3, :3] = [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                 [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                 [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]
+    M[:3, 3] = t
+    return M
+
+
+@needs_fbx
+def test_web_viewer_glb_matches_the_game(tmp_path):
+    """La page web montre le même squelette et les mêmes animations que le jeu."""
+    from tools.humans import web_viewer
+    from tools.humans.character_import import bake_all, prepare
+    pr = prepare(FBX, str(tmp_path / "tex"), 1.80, 512)
+    baked = bake_all(pr.sk)
+    gltf, acc = _glb(web_viewer.build_glb(pr.sk, pr.part, pr.ground, baked, 512))
+    names = [n["name"] for n in gltf["nodes"][:len(pr.sk.names)]]
+    assert names == list(pr.sk.names) and len(gltf["animations"]) == len(baked) == 16
+    pos = acc(gltf["meshes"][0]["primitives"][0]["attributes"]["POSITION"])
+    assert abs(pos[:, 1].max() - pos[:, 1].min() - 1.80) < 0.005 and abs(pos[:, 1].min()) < 1e-4   # Y haut, pieds à 0
+    assert pos[:, 2].max() > 0.1                                   # le nez est vers +Z (face à la caméra)
+    C = web_viewer._C
+
+    def globals_from(local):
+        g = {}
+        for j, n in enumerate(names):
+            p = pr.sk.parent[n]
+            g[n] = g[p] @ local[j] if p else local[j]
+        return g
+    rest = globals_from([_trs(nd["translation"], nd["rotation"]) for nd in gltf["nodes"][:len(names)]])
+    ibm = acc(gltf["skins"][0]["inverseBindMatrices"])
+    for j, n in enumerate(names):                                  # pose de repos = liaison de la peau
+        assert np.allclose(rest[n] @ ibm[j].reshape(4, 4).T, np.eye(4), atol=1e-4)
+    # Image 7 de la marche : les articulations sont exactement celles du jeu (converties en Y haut).
+    anim = next(a for a in gltf["animations"] if a["name"] == "walk")
+    frames, _ = baked["walk"]
+    local = [_trs(gltf["nodes"][j]["translation"], gltf["nodes"][j]["rotation"]) for j in range(len(names))]
+    for ch in anim["channels"]:
+        j, path = ch["target"]["node"], ch["target"]["path"]
+        val = acc(anim["samplers"][ch["sampler"]]["output"])[7]
+        T = local[j]
+        local[j] = _trs(val if path == "translation" else T[:3, 3], val if path == "rotation" else _quat_of(T))
+    got = globals_from(local)
+    from tools.humans import export
+    rest_local = export.rest_locals(pr.sk, export.rest_globals(pr.sk))
+    game = {}
+    for n in names:
+        p, M = pr.sk.parent[n], frames[7].get(n, rest_local[n])
+        game[n] = game[p] @ M if p else M
+    for n in ("LeftFoot", "RightHand", "Head"):
+        want = C @ np.append(game[n][:3, 3] - [0, 0, pr.ground], 1)
+        assert np.linalg.norm(got[n][:3, 3] - want[:3]) < 1e-4, n
+
+
+def _quat_of(M):
+    from tools.humans.web_viewer import _quat
+    return _quat(M[:3, :3])

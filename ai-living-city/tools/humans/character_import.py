@@ -12,6 +12,7 @@ import os
 import shutil
 import tempfile
 import time
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -70,9 +71,18 @@ def _write_texture(name: str, raw: bytes, out_dir: str, max_size: int) -> str:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def import_character(fbx_path: str, out_root: str, name: str, height: float | None = 1.80, gender: str = "m",
-                     tex_size: int = 2048, enabled: bool = True, keep_egg: bool = False) -> dict:
-    t0 = time.time()
+@dataclass
+class Prepared:
+    """Personnage converti dans le repère du jeu, prêt à exporter (jeu ou page web)."""
+    ch: fbx.Character
+    sk: mh.Skeleton
+    part: export.Part
+    ground: float                    # hauteur des pieds avant recalage à z = 0
+    height: float
+    scale: float
+
+
+def prepare(fbx_path: str, tex_dir: str, height: float | None = 1.80, tex_size: int = 2048) -> Prepared:
     ch = fbx.load(fbx_path)
     raw_h = float(ch.vertices[:, 1].max() - ch.vertices[:, 1].min()) * ch.unit_scale / 100.0
     scale = (height / raw_h) if height else 1.0
@@ -80,11 +90,6 @@ def import_character(fbx_path: str, out_root: str, name: str, height: float | No
     k = ch.unit_scale / 100.0 * scale
     pos = (_AXES @ ch.vertices.T).T * k
     ground = float(pos[:, 2].min())
-    out = os.path.join(out_root, name)
-    tmp = out + ".part"
-    shutil.rmtree(tmp, ignore_errors=True)
-    os.makedirs(tmp)
-    tex_dir = os.path.join(tmp, "tex")
     diffuse = normal = None
     if "diffuse" in ch.textures:
         diffuse = _write_texture(ch.textures["diffuse"][0], ch.textures["diffuse"][1], tex_dir, tex_size)
@@ -97,12 +102,28 @@ def import_character(fbx_path: str, out_root: str, name: str, height: float | No
     verts_mh = (np.linalg.inv(mh.AXES) @ pos.T).T / mh.SCALE
     part = export.build_part("body", obj, verts_mh, sk.weights, texture=diffuse, two_sided=False)
     part.normal_map = normal
-    asm = export.Assembly(sk, [part], ground)
-    export.write_egg(asm, os.path.join(tmp, "model.egg"))
+    return Prepared(ch, sk, part, ground, float(pos[:, 2].max() - ground), scale)
+
+
+def bake_all(sk: mh.Skeleton) -> dict:
+    """Toutes les animations du corps pour un squelette à 24 os : nom -> (images, fps)."""
     rig = anims.Rig(sk, anims.HUMANOID24)
+    return {a: anims.bake_body(rig, a) for a in list(anims.BODY_ANIMS) + list(anims.EXTRA_ANIMS)}
+
+
+def import_character(fbx_path: str, out_root: str, name: str, height: float | None = 1.80, gender: str = "m",
+                     tex_size: int = 2048, enabled: bool = True, keep_egg: bool = False) -> dict:
+    t0 = time.time()
+    out = os.path.join(out_root, name)
+    tmp = out + ".part"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    pr = prepare(fbx_path, os.path.join(tmp, "tex"), height, tex_size)
+    ch, sk, ground, scale = pr.ch, pr.sk, pr.ground, pr.scale
+    asm = export.Assembly(sk, [pr.part], ground)
+    export.write_egg(asm, os.path.join(tmp, "model.egg"))
     files = {"model": "model.bam", "body": {}, "face": {}}
-    for anim in list(anims.BODY_ANIMS) + list(anims.EXTRA_ANIMS):
-        frames, fps = anims.bake_body(rig, anim)
+    for anim, (frames, fps) in bake_all(sk).items():
         export.write_anim_egg(sk, frames, fps, os.path.join(tmp, f"body_{anim}.egg"), ground=ground)
         files["body"][anim] = f"body_{anim}.bam"
     for f in sorted(os.listdir(tmp)):
@@ -112,7 +133,7 @@ def import_character(fbx_path: str, out_root: str, name: str, height: float | No
                 os.remove(os.path.join(tmp, f))
     manifest = {
         "name": name, "gender": gender, "kind": "fbx",
-        "height": float(pos[:, 2].max() - ground), "head_height": float(sk.head[anims.HUMANOID24.head][2] - ground),
+        "height": pr.height, "head_height": float(sk.head[anims.HUMANOID24.head][2] - ground),
         "files": files, "face_joints": [], "root_joint": anims.HUMANOID24.root, "fps": anims.FPS,
         "cycle_speed": anims.CYCLE_SPEED, "sit_hip_height": anims.SIT_HIP_HEIGHT, "default_enabled": enabled,
         "source": {"file": os.path.basename(fbx_path), "creator": ch.creator, "bones": len(sk.names),

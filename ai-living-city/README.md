@@ -66,6 +66,14 @@ python tools/import_character.py "chemin/vers/le_personnage.fbx"
 
 Relancez ensuite le jeu. Vous pouvez aussi demander à votre agent de lancer cette commande pour vous. Le modèle construit va dans `humans/meshy_m/`.
 
+**Pour le voir dans un navigateur**, sans lancer le jeu :
+
+```
+python tools/export_viewer.py "chemin/vers/le_personnage.fbx"
+```
+
+Cette commande crée `humans/meshy_m/habitant.html`. Ouvrez ce fichier d'un double-clic : vous pouvez tourner autour du personnage, zoomer sur son visage et lancer chacune de ses 16 animations. La page fonctionne sans Internet. La première fois, la commande a besoin de Node.js pour préparer la page.
+
 Le fichier vient d'un générateur de personnages en ligne (Meshy). Avant de partager ou de vendre le jeu avec ce personnage, vérifiez que votre licence vous y autorise, et que le visage ne ressemble pas à une personne réelle.
 
 Détails techniques : `tools/import_character.py --help` décrit les options (nom, taille, sexe, taille des textures). `python tools/showcase_resident.py dossier_de_sortie` suit cet habitant dans la ville et prend des captures. Avec `--bench`, il mesure le temps d'image.
