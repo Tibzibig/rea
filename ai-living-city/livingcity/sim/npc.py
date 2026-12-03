@@ -367,6 +367,6 @@ def generate_profile(npc: NPC, rng: random.Random) -> dict:
         # voix : identifiant de locuteur (modèles multi-voix) et débit propres à chaque habitant
         "voice_seed": rng.randrange(1_000_000),
         "voice_rate": round(rng.uniform(0.88, 1.12) * (1.06 if t["extraversion"] > 0.65 else 1.0) * (0.94 if npc.age > 65 else 1.0), 3),
-        "voice_pitch": round(rng.uniform(0.94, 1.06), 3),
+        "voice_pitch": round(rng.uniform(0.92, 1.08), 3),
     }
 
