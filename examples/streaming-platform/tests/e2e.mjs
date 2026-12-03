@@ -1,9 +1,15 @@
 #!/usr/bin/env node
 // End-to-end checks for every user-facing feature, run in headless Chromium:
 //   node tests/e2e.mjs [--screens DIR]
+// Uses a fresh database in a temporary directory; demo videos are cached in
+// examples/streaming-platform/data/media between runs.
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
 import { createRequire } from "node:module";
-import { startServer } from "../serve.mjs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { startServer } from "../server/index.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -36,9 +42,17 @@ async function shot(page, name) {
   if (screensDir) await page.screenshot({ path: `${screensDir}/${name}.png` });
 }
 
-const server = await startServer(0);
-const base = `http://127.0.0.1:${server.address().port}/`;
-const browser = await chromium.launch();
+const ADMIN_PASSWORD = "admin-pass-123";
+const { server, url: base } = await startServer({
+  port: 0,
+  dataDir: mkdtempSync(join(tmpdir(), "lumen-e2e-")),
+  mediaDir: fileURLToPath(new URL("../data/media", import.meta.url)),
+  adminPassword: ADMIN_PASSWORD,
+  log: () => {},
+});
+const browser = await chromium.launch({
+  args: ["--autoplay-policy=no-user-gesture-required"],
+});
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
 });
@@ -46,7 +60,20 @@ context.setDefaultTimeout(5000);
 const page = await context.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
-page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+page.on("console", (m) => {
+  if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) {
+    errors.push(m.text());
+  }
+});
+const EXPECTED_FAILURES = new Set([
+  "401 POST /api/auth/login",
+  "403 GET /api/admin/stats",
+]);
+page.on("response", (r) => {
+  if (r.status() < 400) return;
+  const key = `${r.status()} ${r.request().method()} ${new URL(r.url()).pathname}`;
+  if (!EXPECTED_FAILURES.has(key)) errors.push(`unexpected ${key}`);
+});
 
 try {
   await page.goto(base);
@@ -231,7 +258,11 @@ try {
       const max = Number(await seek.getAttribute("aria-valuemax"));
       assert.ok(Math.abs(now - max / 2) < max * 0.02, `seek ${now}/${max}`);
       await page.keyboard.press("ArrowRight");
-      assert.equal(Number(await seek.getAttribute("aria-valuenow")), now + 10);
+      const skipped = Number(await seek.getAttribute("aria-valuenow"));
+      assert.ok(
+        Math.abs(skipped - (now + 10)) <= 1,
+        `skip ${now} -> ${skipped}`,
+      );
       await page.click("[data-p=speed]");
       await page.click("[data-speed='1.5']");
       assert.equal(await page.textContent("[data-p=speed]"), "1.5x");
@@ -349,20 +380,10 @@ try {
   await step(
     "responsive: mobile layout uses Browse menu and 2-up rows",
     async () => {
-      const mobile = await browser.newPage({
-        viewport: { width: 390, height: 844 },
-      });
-      await mobile.goto(base);
-      const state = await page.evaluate(() =>
-        localStorage.getItem("lumen-state-v1"),
-      );
-      await mobile.evaluate(
-        (s) => localStorage.setItem("lumen-state-v1", s),
-        state,
-      );
-      mobile.setDefaultTimeout(5000);
+      // Same browser context, so the session cookie is shared.
+      const mobile = await context.newPage();
+      await mobile.setViewportSize({ width: 390, height: 844 });
       await mobile.goto(`${base}#/profiles`);
-      await mobile.reload();
       await mobile.locator("[data-profile]").first().click();
       await mobile.waitForSelector(".billboard");
       assert.ok(await mobile.isHidden(".nav-list"));
@@ -380,6 +401,105 @@ try {
       if (screensDir)
         await mobile.screenshot({ path: `${screensDir}/08-mobile.png` });
       await mobile.close();
+    },
+  );
+
+  await step("admin: members cannot open the dashboard", async () => {
+    await page.goto(`${base}#/admin`);
+    await page.waitForURL(/#\/(browse|profiles)/);
+    const status = await page.evaluate(
+      async () => (await fetch("/api/admin/stats")).status,
+    );
+    assert.equal(status, 403);
+  });
+
+  await step("admin: sign in and see statistics", async () => {
+    await page.evaluate(() => fetch("/api/auth/logout", { method: "POST" }));
+    await page.goto(`${base}#/login`);
+    await page.reload();
+    await page.fill("input[name=email]", "admin@lumen.local");
+    await page.fill("input[name=password]", ADMIN_PASSWORD);
+    await page.click("button[type=submit]");
+    await page.waitForURL(/#\/profiles/);
+    await page.locator("[data-profile]").first().click();
+    await page.waitForURL(/#\/browse/);
+    await page.click("[data-menu=profile]");
+    await page.click("[data-admin-link]");
+    await page.waitForSelector(".stat-card");
+    const members = Number(await page.textContent("[data-stat=Members]"));
+    assert.ok(members >= 2, `members ${members}`);
+    assert.ok(Number(await page.textContent("[data-stat=Plays]")) >= 1);
+    await shot(page, "09-admin");
+  });
+
+  await step(
+    "admin: create, edit and delete a title with an episode",
+    async () => {
+      await page.click("[data-admin-tab=titles]");
+      await page.click("[data-new-title]");
+      await page.fill(".admin-form input[name=name]", "Test Orbit");
+      await page.selectOption(".admin-form select[name=kind]", "series");
+      await page.check(".admin-form input[value=Sci-Fi]");
+      await page.click(".admin-form button[value=save]");
+      await page.waitForSelector(".admin-dialog", { state: "detached" });
+      await page.fill(".admin-filter", "Test Orbit");
+      await waitCount(page, ".admin-table tbody tr", 1);
+      await page.click("[data-edit]");
+      await page.fill(".admin-form input[name=epName]", "Pilot");
+      await page.click("[data-add-episode]");
+      await page.waitForSelector("[data-episode-row]");
+      await page.fill(".admin-form input[name=name]", "Test Orbit Renamed");
+      await page.click(".admin-form button[value=save]");
+      await page.waitForSelector(".admin-dialog", { state: "detached" });
+      const created = await page.evaluate(async () => {
+        const { CATALOG } = await import("./js/catalog.js");
+        return CATALOG.find((t) => t.name === "Test Orbit Renamed");
+      });
+      assert.equal(created.episodes.length, 1);
+      assert.deepEqual(created.genres, ["Sci-Fi"]);
+      page.once("dialog", (d) => d.accept());
+      await page.fill(".admin-filter", "Test Orbit");
+      await page.click("[data-delete]");
+      await page.waitForFunction(async () => {
+        const { CATALOG } = await import("./js/catalog.js");
+        return !CATALOG.some((t) => t.name.startsWith("Test Orbit"));
+      });
+    },
+  );
+
+  await step("admin: upload a video and list it", async () => {
+    await page.click("[data-admin-tab=media]");
+    await page.waitForSelector(".upload-form");
+    const before = await page.locator("[data-asset]").count();
+    const clip = fileURLToPath(
+      new URL("../data/media/demo-5.mp4", import.meta.url),
+    );
+    await page.setInputFiles(".upload-form input[type=file]", clip);
+    await page.click(".upload-form button[type=submit]");
+    await waitCount(page, "[data-asset]", before + 1);
+  });
+
+  await step("admin: change a member's plan", async () => {
+    await page.click("[data-admin-tab=users]");
+    const row = page.locator("[data-user]", { hasText: "ada@example.com" });
+    await row.locator("select[data-field=plan]").selectOption("premium");
+    await page.waitForSelector("#toast.show");
+    const plan = await page.evaluate(async () => {
+      const { users } = await (await fetch("/api/admin/users")).json();
+      return users.find((u) => u.email === "ada@example.com").plan;
+    });
+    assert.equal(plan, "premium");
+  });
+
+  await step(
+    "api: refuses cross-site writes and unauthenticated media",
+    async () => {
+      const res = await fetch(`${base}api/list/t1`, {
+        method: "PUT",
+        headers: { origin: "http://evil.example" },
+      });
+      assert.equal(res.status, 403);
+      assert.equal((await fetch(`${base}media/1`)).status, 401);
     },
   );
 

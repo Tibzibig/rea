@@ -1,6 +1,8 @@
-// Full-screen player. There is no real video: a canvas animation stands in
-// for the stream, driven by a simulated clock so every control (seek, speed,
-// volume, subtitles, episodes, fullscreen, resume) behaves like a real player.
+// Full-screen player. Titles with a video asset stream it from /media/:id
+// through a <video> element (seeking uses HTTP Range requests). Titles
+// without one fall back to a canvas animation driven by a simulated clock.
+// Both share the same controls: seek, skip, speed, volume, subtitles,
+// episodes, up-next, full screen, keyboard shortcuts and resume.
 import { getTitle, titleDurationSeconds } from "../catalog.js";
 import { $, $$, html, raw } from "../dom.js";
 import { navigate } from "../router.js";
@@ -46,13 +48,19 @@ function nextEpisode(title, episode) {
   return title.episodes[i + 1] ?? null;
 }
 
+function surface(asset) {
+  return asset
+    ? `<video class="player-canvas player-video" src="/media/${Number(asset.id)}" preload="auto" playsinline aria-label="Video"></video>`
+    : '<canvas class="player-canvas" aria-label="Video"></canvas>';
+}
+
 function render(title, episode) {
   const label = episode
     ? html`<strong>${title.name}</strong> S${episode.season}:E${episode.number}
         “${episode.title}”`
     : html`<strong>${title.name}</strong>`;
   return html`<div class="player" tabindex="-1">
-    <canvas class="player-canvas" aria-label="Video"></canvas>
+    ${raw(surface(episode ? episode.asset : title.asset))}
     <div class="player-spinner" hidden></div>
     <p class="player-caption" hidden></p>
     <div class="player-flash" aria-hidden="true"></div>
@@ -148,7 +156,8 @@ function draw(ctx, title, t) {
 }
 
 function createSession(root, title, episode) {
-  const duration = titleDurationSeconds(title, episode);
+  const asset = episode ? episode.asset : title.asset;
+  const duration = asset?.duration || titleDurationSeconds(title, episode);
   const episodeKey = episode ? `s${episode.season}e${episode.number}` : null;
   const saved = progressFor(title.id);
   const start = saved && saved.episodeKey === episodeKey ? saved.position : 0;
@@ -170,7 +179,8 @@ function createSession(root, title, episode) {
     raf: 0,
     countdown: null,
     canvas: $(".player-canvas", root),
-    ctx: $(".player-canvas", root).getContext("2d"),
+    video: $("video", root),
+    ctx: $("canvas.player-canvas", root)?.getContext("2d") ?? null,
   };
 }
 
@@ -207,15 +217,20 @@ function tick(s, now) {
   if (session !== s) return;
   const dt = s.lastFrame ? (now - s.lastFrame) / 1000 : 0;
   s.lastFrame = now;
-  if (s.playing) {
+  if (s.video) {
+    // The media element owns the clock; mirror it for the controls.
+    s.time = s.video.currentTime;
+    s.playing = !s.video.paused && !s.video.ended;
+    if (Number.isFinite(s.video.duration)) s.duration = s.video.duration;
+  } else if (s.playing) {
     s.time = Math.min(s.duration, s.time + dt * s.speed);
-    if (now - s.lastSave > 5000) {
-      s.lastSave = now;
-      persist(s);
-    }
     if (s.time >= s.duration) onEnded(s);
   }
-  draw(s.ctx, s.title, s.time);
+  if (s.playing && now - s.lastSave > 5000) {
+    s.lastSave = now;
+    persist(s);
+  }
+  if (s.ctx) draw(s.ctx, s.title, s.time);
   updateUi(s);
   s.raf = requestAnimationFrame((n) => tick(s, n));
 }
@@ -253,6 +268,7 @@ function flash(s, symbol) {
 
 function seekTo(s, seconds) {
   s.time = Math.max(0, Math.min(s.duration, seconds));
+  if (s.video) s.video.currentTime = s.time;
   $(".up-next", s.root).hidden = true;
   clearInterval(s.countdown);
   persist(s);
@@ -278,6 +294,11 @@ export function stopPlayer() {
   cancelAnimationFrame(session.raf);
   clearInterval(session.countdown);
   clearTimeout(session.idleTimer);
+  if (session.video) {
+    session.video.pause();
+    session.video.removeAttribute("src");
+    session.video.load();
+  }
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   session = null;
 }
@@ -294,17 +315,49 @@ export function mountPlayer(root, params, query) {
   const playerRoot = $(".player", root);
   const s = createSession(playerRoot, title, episode);
   session = s;
-  const resize = () => {
-    s.canvas.width = playerRoot.clientWidth;
-    s.canvas.height = playerRoot.clientHeight;
-  };
-  resize();
-  new ResizeObserver(resize).observe(playerRoot);
+  if (s.ctx) {
+    const resize = () => {
+      s.canvas.width = playerRoot.clientWidth;
+      s.canvas.height = playerRoot.clientHeight;
+    };
+    resize();
+    new ResizeObserver(resize).observe(playerRoot);
+  }
   bindControls(s);
-  s.playing = true;
+  if (s.video) startVideo(s);
+  else s.playing = true;
   wake(s);
   playerRoot.focus();
   s.raf = requestAnimationFrame((n) => tick(s, n));
+}
+
+// Resume from saved progress, then autoplay. Browsers may refuse autoplay
+// with sound; retry muted so playback still starts.
+function startVideo(s) {
+  const v = s.video;
+  const spinner = $(".player-spinner", s.root);
+  v.addEventListener("waiting", () => (spinner.hidden = false));
+  v.addEventListener("playing", () => (spinner.hidden = true));
+  v.addEventListener("ended", () => onEnded(s));
+  v.addEventListener("error", () => {
+    spinner.hidden = true;
+    $(".player-caption", s.root).hidden = false;
+    $(".player-caption", s.root).textContent =
+      "This video could not be loaded.";
+  });
+  v.addEventListener(
+    "loadedmetadata",
+    () => {
+      if (s.time > 0 && s.time < v.duration - 1) v.currentTime = s.time;
+    },
+    { once: true },
+  );
+  v.play().catch(() => {
+    v.muted = true;
+    s.muted = true;
+    setVolume(s, s.volume, true);
+    v.play().catch(() => {});
+  });
 }
 
 // ---- Controls ---------------------------------------------------------------
@@ -312,6 +365,10 @@ export function mountPlayer(root, params, query) {
 function togglePlay(s) {
   if (s.time >= s.duration) seekTo(s, 0);
   s.playing = !s.playing;
+  if (s.video) {
+    if (s.playing) s.video.play().catch(() => {});
+    else s.video.pause();
+  }
   s.lastFrame = 0;
   flash(s, s.playing ? "▶" : "❚❚");
   persist(s);
@@ -320,6 +377,10 @@ function togglePlay(s) {
 function setVolume(s, volume, muted = s.muted) {
   s.volume = Math.max(0, Math.min(1, volume));
   s.muted = muted || s.volume === 0;
+  if (s.video) {
+    s.video.volume = s.volume;
+    s.video.muted = s.muted;
+  }
   $("[data-p=volume]", s.root).value = String(s.muted ? 0 : s.volume);
   const mute = $("[data-p=mute]", s.root);
   mute.innerHTML = s.muted ? "&#128263;" : "&#128266;";
@@ -435,6 +496,7 @@ function leave(s) {
 
 function selectSpeed(s, button) {
   s.speed = Number(button.dataset.speed);
+  if (s.video) s.video.playbackRate = s.speed;
   $("[data-p=speed]", s.root).textContent = `${s.speed}x`;
   for (const b of $$("[data-speed]", s.root))
     b.classList.toggle("on", b === button);

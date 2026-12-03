@@ -5,7 +5,13 @@ import { CATALOG } from "../catalog.js";
 import { LOGO, avatar } from "../art.js";
 import { $, $$, debounce, html, raw } from "../dom.js";
 import { currentRoute, navigate } from "../router.js";
-import { account, activeProfile, selectProfile, signOut } from "../store.js";
+import {
+  account,
+  activeProfile,
+  isAdmin,
+  selectProfile,
+  signOut,
+} from "../store.js";
 
 export const NAV = [
   ["/browse", "Home"],
@@ -104,6 +110,7 @@ function render(profile) {
           )}
           <li><a href="#/profiles" data-manage-profiles>Manage profiles</a></li>
           <li><a href="#/account">Account</a></li>
+          ${raw(isAdmin() ? '<li><a href="#/admin" data-admin-link>Admin dashboard</a></li>' : "")}
           <li><a href="#/help">Help center</a></li>
           <li class="sep"><button data-signout>Sign out of Lumen</button></li>
         </ul>
@@ -175,13 +182,13 @@ export function mountHeader(container) {
   bindMenus(root);
   bindSearch(root);
   for (const b of $$("[data-switch]", root)) {
-    b.addEventListener("click", () => {
-      selectProfile(b.dataset.switch);
+    b.addEventListener("click", async () => {
+      await selectProfile(Number(b.dataset.switch));
       navigate("/browse");
     });
   }
-  $("[data-signout]", root).addEventListener("click", () => {
-    signOut();
+  $("[data-signout]", root).addEventListener("click", async () => {
+    await signOut();
     navigate("/");
   });
   syncHeader();

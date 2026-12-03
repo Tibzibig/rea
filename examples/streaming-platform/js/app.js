@@ -2,7 +2,9 @@
 import { SHADE_DEFS } from "./art.js";
 import { $, html } from "./dom.js";
 import { fallback, onRender, route, start } from "./router.js";
-import { account, activeProfile } from "./store.js";
+import { loadCatalog } from "./catalog.js";
+import { account, activeProfile, isAdmin, refresh } from "./store.js";
+import { mountAdmin } from "./views/admin.js";
 import { mountAccount, mountHelp } from "./views/account.js";
 import { mountLogin, mountSignup } from "./views/auth.js";
 import {
@@ -27,6 +29,7 @@ const signedOutOnly = () =>
 const needsAccount = () => (account() ? null : "/login");
 const needsProfile = () =>
   !account() ? "/login" : activeProfile() ? null : "/profiles";
+const needsAdmin = () => needsProfile() ?? (isAdmin() ? null : "/browse");
 
 // Plain pages replace the whole app; catalog pages share the signed-in header.
 function page(mount) {
@@ -66,6 +69,7 @@ route("/new", withHeader(mountNew), { guard: needsProfile });
 route("/mylist", withHeader(mountMyList), { guard: needsProfile });
 route("/search", withHeader(mountSearch), { guard: needsProfile });
 route("/account", withHeader(mountAccount), { guard: needsProfile });
+route("/admin", withHeader(mountAdmin), { guard: needsAdmin });
 route("/watch/:id", page(mountPlayer), { guard: needsProfile });
 
 fallback(() => {
@@ -101,4 +105,20 @@ onRender((current, samePage) => {
   syncModal(current);
 });
 
-start();
+// Load the session and catalog from the API before the first render.
+async function boot() {
+  try {
+    await Promise.all([refresh(), loadCatalog()]);
+  } catch {
+    app.innerHTML = html`<main class="not-found">
+      <h1>Lumen is unavailable</h1>
+      <p>
+        The server could not be reached. Check that it is running, then reload.
+      </p>
+    </main>`;
+    return;
+  }
+  start();
+}
+
+boot();

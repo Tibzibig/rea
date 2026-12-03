@@ -228,7 +228,9 @@ function bind(root) {
         return;
       }
       sessionStorage.setItem("lumen-email", email);
-      navigate(accountExists(email) ? "/login" : "/signup");
+      accountExists(email)
+        .then((exists) => navigate(exists ? "/login" : "/signup"))
+        .catch(() => navigate("/signup"));
     });
     form.email.addEventListener("input", () => {
       form.classList.remove("invalid");

@@ -1,186 +1,258 @@
-// Persistent app state in localStorage. Accounts are demo-only: passwords are
-// stored as a SHA-256 digest locally and never leave the browser.
+// Client state backed by the Lumen API. The server owns accounts, profiles,
+// lists, ratings, progress and history; this module keeps the current
+// session in memory so views can read it synchronously, applies changes
+// optimistically, and reconciles with the server response.
 
-const KEY = "lumen-state-v1";
-const listeners = new Set();
+let me = { account: null, profileId: null, state: emptyState() };
+const LANG_KEY = "lumen-language";
 
-function defaults() {
-  return { accounts: {}, session: null, language: "en" };
+function emptyState() {
+  return { myList: [], ratings: {}, progress: {}, reminders: [] };
 }
 
-let state = load();
-
-function load() {
-  try {
-    const stored = localStorage.getItem(KEY);
-    return stored ? { ...defaults(), ...JSON.parse(stored) } : defaults();
-  } catch {
-    return defaults();
+export class ApiError extends Error {
+  constructor(status, code, message) {
+    super(message || code);
+    this.status = status;
+    this.code = code;
   }
 }
 
-function save() {
-  localStorage.setItem(KEY, JSON.stringify(state));
-  for (const fn of listeners) fn(state);
+export async function api(
+  path,
+  { method = "GET", body, raw, headers = {}, keepalive } = {},
+) {
+  const init = {
+    method,
+    credentials: "same-origin",
+    headers: { ...headers },
+    keepalive,
+  };
+  if (raw !== undefined) {
+    init.body = raw;
+  } else if (body !== undefined) {
+    init.headers["content-type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, init);
+  const data = response.headers.get("content-type")?.includes("json")
+    ? await response.json()
+    : null;
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      data?.error ?? "http_error",
+      data?.message,
+    );
+  }
+  return data;
 }
 
-export function subscribe(fn) {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
-}
-
-export async function digest(text) {
-  const bytes = new TextEncoder().encode(text);
-  const hash = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(hash), (b) =>
-    b.toString(16).padStart(2, "0"),
-  ).join("");
-}
-
-const AVATAR_COLORS = ["#7c5cff", "#f5b942", "#2ec4b6", "#ff6b6b", "#4dabf7"];
-
-function newProfile(name, kids = false, index = 0) {
-  return {
-    id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-    name,
-    kids,
-    color: AVATAR_COLORS[index % AVATAR_COLORS.length],
-    myList: [],
-    ratings: {},
-    progress: {},
+function apply(view) {
+  me = {
+    account: view.account ?? null,
+    profileId: view.profileId ?? null,
+    state: view.state ?? emptyState(),
   };
 }
 
+export async function refresh() {
+  apply(await api("/api/me"));
+  return me;
+}
+
+// Fire-and-forget writes: the UI already reflects the change; on failure the
+// session is reloaded from the server so the screen never drifts from it.
+function sync(promise) {
+  promise.catch(() => refresh().catch(() => {}));
+}
+
+// ---- Language (device preference) -----------------------------------------
+
 export function getLanguage() {
-  return state.language;
+  return localStorage.getItem(LANG_KEY) ?? "en";
 }
 
 export function setLanguage(language) {
-  state.language = language;
-  save();
+  localStorage.setItem(LANG_KEY, language);
 }
 
+// ---- Account ----------------------------------------------------------------
+
 export async function signUp(email, password, plan = "standard") {
-  const key = email.toLowerCase();
-  if (state.accounts[key]) return { ok: false, error: "exists" };
-  state.accounts[key] = {
-    email: key,
-    passwordHash: await digest(password),
-    plan,
-    profiles: [
-      newProfile(key.split("@")[0] || "You"),
-      newProfile("Kids", true, 1),
-    ],
-  };
-  state.session = { email: key, profileId: null };
-  save();
+  try {
+    await api("/api/auth/signup", {
+      method: "POST",
+      body: { email, password, plan },
+    });
+  } catch (error) {
+    if (error.code === "account_exists") return { ok: false, error: "exists" };
+    return { ok: false, error: error.message };
+  }
+  await refresh();
   return { ok: true };
 }
 
 export async function signIn(email, password) {
-  const acct = state.accounts[email.toLowerCase()];
-  if (!acct || acct.passwordHash !== (await digest(password))) {
-    return { ok: false, error: "invalid" };
+  try {
+    await api("/api/auth/login", { method: "POST", body: { email, password } });
+  } catch (error) {
+    return {
+      ok: false,
+      error: error.code === "too_many_attempts" ? "rate" : "invalid",
+    };
   }
-  state.session = { email: acct.email, profileId: null };
-  save();
+  await refresh();
   return { ok: true };
 }
 
-export function accountExists(email) {
-  return Boolean(state.accounts[email.toLowerCase()]);
+export async function accountExists(email) {
+  const { exists } = await api(
+    `/api/auth/exists?email=${encodeURIComponent(email)}`,
+  );
+  return exists;
 }
 
-export function signOut() {
-  state.session = null;
-  save();
+export async function signOut() {
+  await api("/api/auth/logout", { method: "POST" });
+  apply({ account: null });
+}
+
+export async function cancelMembership() {
+  await api("/api/account", { method: "DELETE" });
+  apply({ account: null });
 }
 
 export function account() {
-  return state.session ? state.accounts[state.session.email] : null;
+  return me.account;
 }
 
-export function setPlan(plan) {
-  account().plan = plan;
-  save();
+export function isAdmin() {
+  return me.account?.role === "admin";
 }
+
+export async function setPlan(plan) {
+  await api("/api/account", { method: "PATCH", body: { plan } });
+  me.account.plan = plan;
+}
+
+// ---- Profiles ---------------------------------------------------------------
 
 export function activeProfile() {
-  const acct = account();
-  if (!acct || !state.session.profileId) return null;
-  return acct.profiles.find((p) => p.id === state.session.profileId) ?? null;
+  const profile = me.account?.profiles.find((p) => p.id === me.profileId);
+  return profile ? { ...profile, ...me.state } : null;
 }
 
-export function selectProfile(profileId) {
-  state.session.profileId = profileId;
-  save();
+export async function selectProfile(profileId) {
+  apply(
+    await api("/api/session/profile", { method: "PUT", body: { profileId } }),
+  );
 }
 
-export function addProfile(name, kids) {
-  const acct = account();
-  if (acct.profiles.length >= 5) return null;
-  const profile = newProfile(name, kids, acct.profiles.length);
-  acct.profiles.push(profile);
-  save();
-  return profile;
+export async function addProfile(name, kids) {
+  await api("/api/profiles", { method: "POST", body: { name, kids } });
+  await refresh();
 }
 
-export function updateProfile(profileId, changes) {
-  const profile = account().profiles.find((p) => p.id === profileId);
-  Object.assign(profile, changes);
-  save();
+export async function updateProfile(profileId, changes) {
+  await api(`/api/profiles/${profileId}`, { method: "PATCH", body: changes });
+  await refresh();
 }
 
-export function deleteProfile(profileId) {
-  const acct = account();
-  if (acct.profiles.length <= 1) return false;
-  acct.profiles = acct.profiles.filter((p) => p.id !== profileId);
-  if (state.session.profileId === profileId) state.session.profileId = null;
-  save();
+export async function deleteProfile(profileId) {
+  try {
+    await api(`/api/profiles/${profileId}`, { method: "DELETE" });
+  } catch (error) {
+    if (error.code === "last_profile") return false;
+    throw error;
+  }
+  await refresh();
   return true;
 }
 
+// ---- My List, ratings, reminders ---------------------------------------------
+
 export function toggleMyList(titleId) {
-  const profile = activeProfile();
-  const i = profile.myList.indexOf(titleId);
-  if (i === -1) profile.myList.unshift(titleId);
-  else profile.myList.splice(i, 1);
-  save();
-  return i === -1;
+  const list = me.state.myList;
+  const i = list.indexOf(titleId);
+  const added = i === -1;
+  if (added) list.unshift(titleId);
+  else list.splice(i, 1);
+  sync(api(`/api/list/${titleId}`, { method: added ? "PUT" : "DELETE" }));
+  return added;
 }
 
 export function inMyList(titleId) {
-  return activeProfile()?.myList.includes(titleId) ?? false;
+  return me.state.myList.includes(titleId);
 }
 
 export function rate(titleId, value) {
-  const profile = activeProfile();
-  if (profile.ratings[titleId] === value) delete profile.ratings[titleId];
-  else profile.ratings[titleId] = value;
-  save();
-  return profile.ratings[titleId] ?? null;
+  const next = me.state.ratings[titleId] === value ? null : value;
+  if (next) me.state.ratings[titleId] = next;
+  else delete me.state.ratings[titleId];
+  sync(
+    api(`/api/ratings/${titleId}`, { method: "PUT", body: { value: next } }),
+  );
+  return next;
 }
 
 export function ratingFor(titleId) {
-  return activeProfile()?.ratings[titleId] ?? null;
+  return me.state.ratings[titleId] ?? null;
 }
 
-// progress[titleId] = { position, duration, episodeKey, updated }
+export function hasReminder(titleId) {
+  return me.state.reminders.includes(titleId);
+}
+
+export function toggleReminder(titleId) {
+  const on = !hasReminder(titleId);
+  if (on) me.state.reminders.push(titleId);
+  else me.state.reminders = me.state.reminders.filter((id) => id !== titleId);
+  sync(api(`/api/reminders/${titleId}`, { method: on ? "PUT" : "DELETE" }));
+  return on;
+}
+
+// ---- Playback progress and history ---------------------------------------------
+
+// entry = { position, duration, episodeKey }
 export function saveProgress(titleId, entry) {
-  const profile = activeProfile();
-  if (!profile) return;
-  if (entry.position / entry.duration > 0.95) delete profile.progress[titleId];
-  else profile.progress[titleId] = { ...entry, updated: Date.now() };
-  save();
+  if (!me.profileId || !(entry.duration > 0)) return;
+  if (entry.position / entry.duration > 0.95) delete me.state.progress[titleId];
+  else me.state.progress[titleId] = { ...entry, updated: Date.now() };
+  sync(
+    api(`/api/progress/${titleId}`, {
+      method: "PUT",
+      body: entry,
+      keepalive: true,
+    }),
+  );
 }
 
 export function progressFor(titleId) {
-  return activeProfile()?.progress[titleId] ?? null;
+  return me.state.progress[titleId] ?? null;
 }
 
 export function continueWatching() {
-  const progress = activeProfile()?.progress ?? {};
-  return Object.entries(progress)
+  return Object.entries(me.state.progress)
     .sort((a, b) => b[1].updated - a[1].updated)
     .map(([id]) => id);
+}
+
+export async function viewingHistory() {
+  const { history } = await api("/api/history");
+  return history;
+}
+
+// Clears the title from viewing activity and Continue watching.
+export async function forgetTitle(titleId) {
+  await api(`/api/history/${titleId}`, { method: "DELETE" });
+  delete me.state.progress[titleId];
+}
+
+export async function recommendations() {
+  return api("/api/recommendations");
+}
+
+export async function search(query) {
+  return api(`/api/search?q=${encodeURIComponent(query)}`);
 }

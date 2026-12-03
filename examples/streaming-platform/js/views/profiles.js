@@ -82,19 +82,32 @@ function editor(root, profile) {
   </form>`;
   document.body.append(dialog);
   const form = $("form", dialog);
-  form.addEventListener("submit", (event) => {
+  form.addEventListener("submit", async (event) => {
+    // The dialog closes only after the server accepted the change.
+    event.preventDefault();
     const action = event.submitter?.value;
     const name = form.name.value.trim();
+    const error = $(".field-error", form);
     if (action === "save" && !name) {
-      event.preventDefault();
-      $(".field-error", form).textContent = "Please enter a name.";
+      error.textContent = "Please enter a name.";
       return;
     }
-    if (action === "save" && isNew) addProfile(name, form.kids.checked);
-    if (action === "save" && !isNew)
-      updateProfile(profile.id, { name, kids: form.kids.checked });
-    if (action === "delete" && !deleteProfile(profile.id))
-      toast("An account needs at least one profile.");
+    try {
+      if (action === "save" && isNew) await addProfile(name, form.kids.checked);
+      if (action === "save" && !isNew) {
+        await updateProfile(profile.id, { name, kids: form.kids.checked });
+      }
+      if (action === "delete" && !(await deleteProfile(profile.id))) {
+        toast("An account needs at least one profile.");
+      }
+    } catch (failure) {
+      error.textContent =
+        failure.code === "profile_limit"
+          ? "An account can have up to five profiles."
+          : failure.message;
+      return;
+    }
+    dialog.close();
   });
   dialog.addEventListener("close", () => {
     dialog.remove();
@@ -112,15 +125,15 @@ export function mount(root) {
   });
   $("[data-add]", root)?.addEventListener("click", () => editor(root, null));
   for (const tile of $$("[data-profile]", root)) {
-    tile.addEventListener("click", () => {
+    tile.addEventListener("click", async () => {
       const profile = account().profiles.find(
-        (p) => p.id === tile.dataset.profile,
+        (p) => p.id === Number(tile.dataset.profile),
       );
       if (managing) {
         editor(root, profile);
         return;
       }
-      selectProfile(profile.id);
+      await selectProfile(profile.id);
       navigate("/browse");
     });
   }

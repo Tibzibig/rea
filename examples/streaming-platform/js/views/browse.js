@@ -1,20 +1,18 @@
 // Signed-in catalog pages: Home, Series, Films, New & Popular, My List and
 // Search. Kids profiles only ever see kid-safe titles.
-import {
-  CATALOG,
-  GENRES,
-  getTitle,
-  searchCatalog,
-  similarTo,
-} from "../catalog.js";
+import { CATALOG, GENRES, getTitle } from "../catalog.js";
 import { backdropArt, cardArt } from "../art.js";
 import { $, $$, html, raw, toast } from "../dom.js";
 import { navigate, setQuery } from "../router.js";
 import {
   activeProfile,
   continueWatching,
+  hasReminder,
   inMyList,
+  recommendations,
+  search,
   toggleMyList,
+  toggleReminder,
 } from "../store.js";
 import { bindRows, rowMarkup } from "./row.js";
 
@@ -87,13 +85,11 @@ function homeRows(list) {
     .filter((id) => visible.has(id))
     .map(getTitle);
   const mine = profile.myList.filter((id) => visible.has(id)).map(getTitle);
-  const liked = Object.keys(profile.ratings).find(
-    (id) => profile.ratings[id] !== "down" && visible.has(id),
-  );
   const rows = [
     rowMarkup(`Continue watching for ${profile.name}`, resume, {
       id: "continue",
     }),
+    '<div data-reco="top"></div>',
     rowMarkup("Top 10 today", byPopularity(list).slice(0, 10), {
       variant: "top10",
       id: "top10",
@@ -107,23 +103,48 @@ function homeRows(list) {
       list.filter((t) => t.isNew),
       { id: "new" },
     ),
+    '<div data-reco="because"></div>',
     rowMarkup(
       "Lumen Originals",
       list.filter((t) => t.original),
       { id: "originals" },
     ),
   ];
-  if (liked) {
-    const source = getTitle(liked);
-    rows.push(
-      rowMarkup(
-        `Because you liked ${source.name}`,
-        similarTo(source, 14).filter((t) => visible.has(t.id)),
-        { id: "because" },
-      ),
-    );
-  }
   return [...rows, ...genreRows(list)];
+}
+
+// Personalized rows come from GET /api/recommendations and are filled in
+// once the response arrives, so the rest of the page renders immediately.
+async function fillRecommendations(root) {
+  const profile = activeProfile();
+  let reco;
+  try {
+    reco = await recommendations();
+  } catch {
+    return;
+  }
+  const titles = (ids) => ids.map(getTitle).filter(Boolean);
+  const top = $("[data-reco=top]", root);
+  if (top && reco.personalized) {
+    top.innerHTML = rowMarkup(
+      `Top picks for ${profile.name}`,
+      titles(reco.forYou),
+      {
+        id: "picks",
+      },
+    );
+    bindRows(top);
+  }
+  const because = $("[data-reco=because]", root);
+  const source = reco.because && getTitle(reco.because.titleId);
+  if (because && source) {
+    because.innerHTML = rowMarkup(
+      `Because you liked ${source.name}`,
+      titles(reco.because.titles),
+      { id: "because" },
+    );
+    bindRows(because);
+  }
 }
 
 function catalogPage(root, { kind = null, heading = "" } = {}) {
@@ -167,6 +188,7 @@ function gridPage(root, heading, titles, empty) {
 
 export function mountHome(root) {
   catalogPage(root);
+  fillRecommendations(root);
 }
 
 export function mountSeries(root) {
@@ -200,9 +222,6 @@ const TABS = [
 export function mountNew(root, _params, query) {
   const tab = query.get("tab") ?? "new";
   const list = pool();
-  const reminders = new Set(
-    JSON.parse(localStorage.getItem("lumen-reminders") ?? "[]"),
-  );
   let content;
   if (tab === "soon") {
     const soon = list.filter((t) => !t.isNew).slice(0, 8);
@@ -222,9 +241,9 @@ export function mountNew(root, _params, query) {
               <button
                 class="btn btn-outline"
                 data-remind="${t.id}"
-                aria-pressed="${reminders.has(t.id)}"
+                aria-pressed="${hasReminder(t.id)}"
               >
-                ${reminders.has(t.id) ? "&#10003; Reminder set" : "&#128276; Remind me"}
+                ${raw(hasReminder(t.id) ? "&#10003; Reminder set" : "&#128276; Remind me")}
               </button>
             </div>
           </li>`,
@@ -265,25 +284,36 @@ export function mountNew(root, _params, query) {
   bindRows(root);
   for (const button of $$("[data-remind]", root)) {
     button.addEventListener("click", () => {
-      const id = button.dataset.remind;
-      if (reminders.has(id)) reminders.delete(id);
-      else reminders.add(id);
-      localStorage.setItem("lumen-reminders", JSON.stringify([...reminders]));
-      const on = reminders.has(id);
+      const on = toggleReminder(button.dataset.remind);
       button.setAttribute("aria-pressed", String(on));
       button.innerHTML = on ? "&#10003; Reminder set" : "&#128276; Remind me";
     });
   }
 }
 
-export function mountSearch(root, _params, query) {
+// Search runs on the server; a newer query supersedes any response still in
+// flight so results never arrive out of order.
+let searchSeq = 0;
+
+export async function mountSearch(root, _params, query) {
   const q = query.get("q") ?? "";
-  const results = searchCatalog(q, pool());
-  const related = [...new Set(results.flatMap((t) => t.genres))].slice(0, 6);
-  const suggest = related.length
+  const seq = ++searchSeq;
+  if (!root.querySelector(".grid-page")) {
+    gridPage(root, "", [], "");
+  }
+  let response;
+  try {
+    response = await search(q);
+  } catch {
+    if (seq === searchSeq) toast("Search is unavailable right now.");
+    return;
+  }
+  if (seq !== searchSeq) return;
+  const results = response.results.map(getTitle).filter(Boolean);
+  const suggest = response.related.length
     ? html`<p class="related">
         Explore titles related to:
-        ${related.map((g) => html`<a href="#/search?q=${encodeURIComponent(g)}">${g}</a>`)}
+        ${response.related.map((g) => html`<a href="#/search?q=${encodeURIComponent(g)}">${g}</a>`)}
       </p>`
     : "";
   gridPage(
