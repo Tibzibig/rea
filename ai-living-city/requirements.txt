@@ -1,0 +1,5 @@
+panda3d>=1.10.14
+# Optionnel : conversations des PNJ générées par Claude (sinon, moteur de dialogue local).
+anthropic>=0.70
+# Tests
+pytest>=8

@@ -1,0 +1,163 @@
+# AI Living City — Valmont
+
+Jeu de rôle en monde ouvert 3D. Vous arrivez dans Valmont, un quartier où **chaque habitant a sa propre vie** : un nom, un âge, une personnalité, un métier, un logement, un emploi du temps, des amis et des rivaux, et **une mémoire**. Vous pouvez leur parler librement, au clavier. Ils se souviennent de vous et de ce que vous avez fait, et en parlent entre eux.
+
+Tout le contenu est original : ville, personnages, modèles 3D, textures et noms. Le jeu n'utilise aucun code, aucune ressource et aucune marque d'un jeu existant.
+
+## Jouer
+
+1. Installez [Python 3.10 ou plus récent](https://www.python.org/downloads/).
+2. Ouvrez un terminal dans ce dossier et lancez :
+
+   ```
+   pip install -r requirements.txt
+   python main.py
+   ```
+
+   Vous pouvez aussi demander à votre agent de le faire pour vous.
+
+Par défaut, les habitants répondent avec le **moteur de dialogue local**, qui fonctionne sans Internet. Pour des conversations vraiment libres avec Claude, connectez-vous une fois avec `ant auth login` (ou définissez la variable `ANTHROPIC_API_KEY`), puis relancez le jeu. Le coin supérieur droit de l'écran indique le moteur utilisé.
+
+### Commandes
+
+| Touche | Action |
+|---|---|
+| ZQSD (AZERTY) / WASD (QWERTY), ou flèches | Se déplacer (les touches suivent leur position physique) |
+| Maj | Courir |
+| Souris / molette | Tourner la caméra / zoomer |
+| E | Parler à quelqu'un, entrer dans un commerce |
+| F | Monter dans une voiture ou en descendre. Voler une voiture occupée est un crime. |
+| Espace | Freiner (en voiture) |
+| Tab | Observer l'habitant le plus proche : identité, humeur, besoins, souvenirs de vous, relation |
+| M | Carte du quartier |
+| G | Bousculer quelqu'un. Les témoins s'en souviendront et peuvent appeler la police. |
+| T | Accélérer le temps (x1, x4, x16) |
+| P | Pause |
+| F5 / F9 | Sauvegarder / charger |
+| F1 | Aide |
+| Échap | Fermer une fenêtre, libérer la souris, quitter |
+
+En conversation, tapez votre phrase puis Entrée. Exemples : « Salut, je m'appelle Alex », « Tu fais quoi dans la vie ? », « Où est la clinique ? », « Tu te souviens de moi ? », « Quoi de neuf dans le quartier ? ».
+
+Pour gagner de l'argent, allez au **Dépôt Rapide Express** et prenez une livraison. Achetez à manger à la supérette ou au café. Si vous êtes recherché, fuyez la police ou payez l'amende au commissariat.
+
+## Ce que contient cette première version
+
+- Un quartier de 5 × 5 pâtés : 96 bâtiments (immeubles, maisons, bureaux, supérettes, cafés, bars, commissariat, clinique, dépôt, garage) autour d'un parc central, avec routes, passages piétons, lampadaires et arbres.
+- Un personnage jouable à la 3ᵉ personne : marche, course, caméra libre, collisions, conduite.
+- 260 habitants autonomes, simulés en permanence, même loin du joueur.
+- Des conversations en langage naturel (Claude, ou le moteur local en secours).
+- Une mémoire individuelle, avec oubli et consolidation des souvenirs.
+- Des relations (amitié, famille, collègues, rivalités) et une réputation qui se propage par les ragots.
+- La circulation : voitures autonomes, priorité aux carrefours, arrêt devant les piétons, véhicules garés.
+- La police (témoins, appels, niveau de recherche, poursuite, arrestation, amende), les commerces, les salaires, les livraisons et l'économie.
+- Un cycle jour/nuit, la sauvegarde et le chargement, une mini-carte et la grande carte.
+
+## Architecture
+
+### Technologies
+
+| Besoin | Choix | Pourquoi |
+|---|---|---|
+| Moteur 3D | **Panda3D** (Python, open source, BSD) | Vrai moteur de jeu (rendu OpenGL, scène, entrées, interface). Il s'installe avec `pip` et produit un jeu de bureau Windows, macOS et Linux. |
+| Logique | **Python 3** | Même langage pour le client et un futur serveur. La simulation ne dépend pas du moteur 3D. |
+| Conversations | **Claude** via le SDK officiel `anthropic` (facultatif) | Dialogues libres, avec une réponse structurée (JSON) qui agit sur le monde. |
+| Secours hors ligne | Moteur de dialogue local | Le jeu reste jouable sans clé ni réseau. |
+| Tests | `pytest`, plus une partie scriptée avec captures d'écran | Chaque système est vérifié, y compris le jeu 3D complet. |
+
+Tout est procédural : la géométrie et les textures sont générées au lancement, sans fichier de modèle externe.
+
+### Structure des fichiers
+
+```
+ai-living-city/
+├── main.py                     Lancement du jeu
+├── requirements.txt
+├── livingcity/
+│   ├── config.py               Réglages (population, taille, vitesse du temps, IA…)
+│   ├── sim/                    SIMULATION — aucune dépendance au rendu (serveur possible)
+│   │   ├── world.py            Le monde : niveaux de simulation, police, économie, ragots, commandes joueurs, sauvegarde
+│   │   ├── city.py             Génération du quartier, trottoirs, itinéraires piétons, bâtiments, noms de rues
+│   │   ├── npc.py              Données d'un habitant et génération de la population
+│   │   ├── brain.py            Décisions autonomes (IA par utilité)
+│   │   ├── memory.py           Mémoire épisodique, faits appris, oubli et consolidation
+│   │   ├── relations.py        Graphe des relations et réputation
+│   │   ├── traffic.py          Circulation automobile
+│   │   ├── clock.py            Horloge du jeu
+│   │   └── chatter.py          Répliques d'ambiance (salutations, réactions)
+│   ├── ai/                     DIALOGUE
+│   │   ├── dialogue.py         Conversations en arrière-plan, application des effets au monde
+│   │   ├── claude_engine.py    Fiche du personnage, consignes, schéma de réponse, appel à Claude
+│   │   ├── offline.py          Moteur local (compréhension d'intentions et réponses composées)
+│   │   └── persona.py          Mise en mots de l'identité, des souvenirs et des lieux
+│   └── client/                 JEU 3D (Panda3D)
+│       ├── app.py              Boucle de jeu, joueur, conduite, caméra, interactions, jour/nuit
+│       ├── city_view.py        Construction 3D du quartier
+│       ├── actors.py           Personnages articulés et voitures, animation procédurale
+│       ├── hud.py              Interface, dialogue, menus, fiche d'un habitant, cartes
+│       ├── geom.py             Construction de maillages
+│       └── textures.py         Textures procédurales
+├── tests/                      Tests de la simulation, de l'IA et du jeu complet
+└── tools/autoplay.py           Partie scriptée avec captures d'écran (démonstration et test)
+```
+
+### Le monde ouvert et les niveaux de simulation
+
+`WorldSim` est la seule autorité sur l'état du jeu. **Tous** les habitants sont simulés en permanence, avec la même logique (besoins, décisions, trajets, argent, mémoire). Seule la fréquence de mise à jour varie avec la distance au joueur le plus proche :
+
+| Niveau | Distance | Mise à jour | Particularités |
+|---|---|---|---|
+| 0, actif | < 70 m | à chaque image | Affichés en 3D, peuvent parler au joueur et réagir à lui |
+| 1, proche | < 220 m | 2 fois par seconde | Calcul complet, pas d'affichage |
+| 2, lointain | au-delà | par paquets tournants | Coût constant par image, quel que soit le nombre d'habitants |
+
+Chaque mise à jour utilise le temps réellement écoulé depuis la précédente. Un habitant que l'on quitte puis retrouve a donc vraiment continué sa journée. Les mesures des tests le confirment : **3 000 habitants** dans un quartier de 10 × 10 pâtés tiennent dans le budget de 16 ms par image. Le graphe des relations est creux (seules les personnes qui se connaissent sont reliées) et les itinéraires piétons sont mis en cache.
+
+Les habitants marchent sur les trottoirs et traversent aux passages piétons. Ils entrent dans les bâtiments (et disparaissent alors de l'affichage), et se promènent dans le parc.
+
+### Le système d'intelligence artificielle
+
+Trois couches :
+
+1. **Décisions (`brain.py`)** : à la fin de chaque activité, l'habitant note toutes ses options : dormir, travailler, manger au café ou chez lui, faire ses courses, voir des amis au bar, se promener, se reposer. La note dépend de ses besoins (faim, énergie, vie sociale, loisirs), de son argent, de ses horaires, des heures d'ouverture, de sa personnalité et d'une part de hasard. Aucun script fixe : deux habitants semblables divergent vite.
+2. **Vie sociale (`world.py`)** : les habitants présents au même endroit se rencontrent. Leurs liens évoluent selon leurs affinités et ils échangent des ragots, ce qui fait circuler la réputation du joueur. Dans la rue, les connaissances se saluent, et les habitants réagissent au joueur selon ce qu'ils savent de lui.
+3. **Conversation (`ai/`)** : quand vous parlez à quelqu'un, une fiche est construite à partir de l'état réel du monde : identité, personnalité, activité, humeur, besoins, relation avec vous, souvenirs les plus pertinents, proches et lieux du quartier avec leur direction. Claude répond **dans le rôle**, avec une sortie structurée : la réplique, l'émotion, la variation d'opinion, ce qu'il faut retenir, le prénom appris et une action (partir, appeler la police, indiquer un lieu). Ces effets sont appliqués au monde. La requête part dans un fil d'exécution séparé, donc le jeu ne se fige jamais. Les consignes fixes sont mises en cache, et un modèle de repli prend le relais en cas de refus. Sans Claude, le moteur local comprend les intentions courantes en français et compose ses réponses à partir des mêmes données.
+
+### La mémoire des habitants
+
+Chaque habitant possède sa propre `MemoryStore` :
+
+- des **souvenirs épisodiques** : date, type (rencontre, conversation, aide, crime vu, ragot, résumé…), sujet, texte, importance de 1 à 10, charge émotionnelle et source (vu soi-même, ou raconté par quelqu'un) ;
+- des **faits appris**, par exemple le prénom que vous lui avez donné. Un habitant ne connaît votre prénom que si vous le lui avez dit, ou si quelqu'un le lui a répété ;
+- un **rappel** qui classe les souvenirs selon leur récence, leur importance, leur pertinence pour la personne et le sujet de la conversation, et leur intensité émotionnelle. Seuls les plus utiles sont fournis au dialogue ;
+- un **oubli** : au-delà de la capacité, les souvenirs les moins utiles sont résumés par sujet (« Souvenirs vagues… plutôt mauvais »), puis effacés.
+
+La réputation découle des relations de tous ceux qui vous connaissent, pondérées par leur familiarité avec vous.
+
+### Prêt pour le multijoueur
+
+- Le client ne modifie jamais le monde directement. Toutes les actions passent par `world.command(id_joueur, action, …)` (se déplacer, parler, conduire, acheter, frapper…), un format facile à transmettre sur le réseau.
+- Le monde gère déjà plusieurs joueurs (`add_player`). Les niveaux de simulation se calculent par rapport au joueur le plus proche.
+- `world.snapshot(id_joueur)` produit l'état visible autour d'un joueur, prêt à diffuser.
+- Le dossier `sim/` ne dépend pas de Panda3D : il peut tourner tel quel sur un serveur dédié.
+
+## Réglages
+
+Variables d'environnement facultatives : `LIVINGCITY_POPULATION` (260), `LIVINGCITY_BLOCKS` (5), `LIVINGCITY_CARS` (22), `LIVINGCITY_TIME_SCALE` (20 secondes de jeu par seconde réelle), `LIVINGCITY_SEED`, `LIVINGCITY_PLAYER_NAME`, `LIVINGCITY_SHADOWS=1` (ombres, nécessite une carte graphique), `LIVINGCITY_AI_PROVIDER` (`auto`, `claude` ou `offline`), `LIVINGCITY_AI_MODEL` (`claude-opus-5-5`), `LIVINGCITY_AI_EFFORT` (`low`).
+
+## Tests
+
+```
+pip install -r requirements.txt
+python -m pytest tests/
+```
+
+Le test `tests/test_client.py` lance une vraie partie scriptée : arrivée, rencontre, dialogue, fiche, conduite, carte, nuit, sauvegarde et chargement. Il prend des captures d'écran. Sous Linux sans écran, il utilise `xvfb-run`. Vous pouvez lancer cette démonstration vous-même avec `python tools/autoplay.py dossier_de_sortie`.
+
+## Limites connues de cette première version
+
+- Les graphismes sont volontairement simples (volumes géométriques, animations procédurales). L'architecture permet de remplacer `actors.py` et `city_view.py` par des modèles plus détaillés.
+- Le moteur local comprend des intentions courantes. Pour des conversations vraiment libres, il faut Claude.
+- Les intérieurs ne sont pas visitables : on interagit avec les commerces depuis leur porte.
+- Pas encore de son.
+- Le multijoueur est prévu dans l'architecture mais pas encore implémenté (pas de couche réseau).
