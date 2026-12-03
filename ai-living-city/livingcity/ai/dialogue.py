@@ -142,6 +142,9 @@ class DialogueManager:
         delta = int(d.get("affinity_change", 0))
         w.relations.adjust(npc.id, player.id, affinity=delta, trust=delta / 2, familiarity=2.5)
         npc.mood_bias += delta / 60
+        emo = d.get("emotion", "neutre")
+        if emo and emo != "neutre":
+            npc.feel(emo, min(1.0, 0.3 + abs(delta) / 15), w.clock.minutes, 20)
         name = (d.get("learned_player_name") or "").strip()
         if name:
             npc.memory.learn(player.id, "name", name[:24])

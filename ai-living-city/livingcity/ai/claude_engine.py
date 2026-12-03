@@ -72,10 +72,12 @@ def build_profile(world, npc, player, text: str) -> str:
         f"Personnalité : {', '.join(persona.trait_words(npc.traits))}. Particularité : {npc.quirk}.",
         f"Centres d'intérêt : {', '.join(npc.interests)}. Objectif de vie : {npc.goal}.",
         f"Argent en poche : environ {int(npc.money)} €.",
+        *persona.profile_lines(npc),
         "",
         "SITUATION",
-        f"Moment : {world.clock.label()} ({world.clock.part_of_day()}). Lieu : {world.city.street_name(npc.pos)}.",
+        f"Moment : {world.clock.label()} ({world.clock.part_of_day()}). Lieu : {('à l’intérieur de ' + world.city.buildings[npc.inside].name) if npc.inside else world.city.street_name(npc.pos)}.",
         f"Activité en cours : {world.describe_activity(npc)}. Humeur : {npc.mood_word()}."
+        + (f" Émotion du moment : {npc.current_emotion(world.clock.minutes)}." if npc.current_emotion(world.clock.minutes) != "neutre" else "")
         + (f" État : {', '.join(persona.needs_words(npc))}." if persona.needs_words(npc) else ""),
         f"Registre : {'tutoiement' if tu else 'vouvoiement'}.",
         "",
@@ -84,7 +86,8 @@ def build_profile(world, npc, player, text: str) -> str:
         (f"Ta relation : {rel.label()} (opinion {int(rel.affinity)}/100, confiance {int(rel.trust)}/100, familiarité {int(rel.familiarity)}/100)."
          if rel else "Tu ne l'as jamais vu."),
         f"Réputation dans le quartier : {'bonne' if rep > 15 else 'mauvaise' if rep < -15 else 'neutre'} ({nrep} personnes le connaissent).",
-        f"Il est en ce moment {'dans une voiture' if player.vehicle else 'à pied'}.",
+        f"Il est en ce moment {'dans une voiture' if player.vehicle else 'à pied'}."
+        + (f" Il travaille comme {player.job} dans le quartier." if getattr(player, 'job', None) else ""),
         "",
         "TES SOUVENIRS LES PLUS PERTINENTS",
         *(["- " + m for m in persona.memory_lines(world, npc, player, text)] or ["- (aucun)"]),
@@ -145,3 +148,66 @@ class ClaudeEngine:
         data = json.loads(raw)
         data["affinity_change"] = max(-15, min(15, int(data.get("affinity_change", 0))))
         return data
+
+
+# ---------------------------------------------------------------- conversations entre habitants
+NPC_TALK_RULES = """Tu écris un court échange parlé entre deux habitants d'un quartier fictif, Valmont, dans un jeu vidéo.
+Chaque personnage parle selon sa fiche : sa façon de parler, son humeur, son émotion, ce qu'il sait et ce qu'il pense de l'autre.
+Règles :
+- Français parlé naturel, répliques courtes (une phrase, deux au plus), 2 à 6 répliques en tout, en alternance.
+- Ils parlent de leur vie : travail, quartier, passions, soucis, ragots sur des gens qu'ils connaissent, le moment de la journée.
+- Ils ne connaissent que ce qui figure dans leurs fiches. Pas de narration, pas d'astérisques, seulement les paroles.
+- tone : amical, neutre ou tendu, selon leur relation et leur humeur.
+- topic : le sujet en quelques mots (ex. « le nouveau du quartier », « le travail au café »)."""
+
+NPC_TALK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "topic": {"type": "string"},
+        "tone": {"type": "string", "enum": ["amical", "neutre", "tendu"]},
+        "lines": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"speaker": {"type": "string", "enum": ["A", "B"]}, "text": {"type": "string"}},
+            "required": ["speaker", "text"], "additionalProperties": False}},
+    },
+    "required": ["topic", "tone", "lines"],
+    "additionalProperties": False,
+}
+
+
+def npc_card(world, npc, other) -> str:
+    rel = world.relations.get(npc.id, other.id)
+    gossip = [m.text for m in npc.memory.recall(world.clock.minutes, k=4) if abs(m.valence) >= 0.3][:2]
+    lines = [
+        f"{npc.name}, {npc.age} ans, {npc.job_title}. Personnalité : {', '.join(persona.trait_words(npc.traits))}.",
+        *persona.profile_lines(npc)[:4],
+        f"Activité : {world.describe_activity(npc)}. Humeur : {npc.mood_word()}. Émotion : {npc.current_emotion(world.clock.minutes)}.",
+        f"Relation avec {other.first} : {rel.label() if rel else 'inconnu'}"
+        + (f" (opinion {int(rel.affinity)}/100)." if rel else "."),
+        f"Tutoie {other.first} : {'oui' if persona.uses_tu(npc, rel) else 'non'}.",
+    ]
+    if gossip:
+        lines.append("Souvenirs marquants : " + " / ".join(gossip))
+    return "\n".join(lines)
+
+
+def npc_exchange(engine: "ClaudeEngine", world, a, b) -> dict:
+    place = world.city.buildings[a.inside].name if a.inside else world.city.street_name(a.pos)
+    context = (f"Moment : {world.clock.label()} ({world.clock.part_of_day()}). Lieu : {place}.\n\n"
+               f"PERSONNAGE A\n{npc_card(world, a, b)}\n\nPERSONNAGE B\n{npc_card(world, b, a)}")
+    response = engine.client.beta.messages.create(
+        model=engine.model,
+        max_tokens=engine.max_tokens,
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
+        output_config={"effort": engine.effort, "format": {"type": "json_schema", "schema": NPC_TALK_SCHEMA}},
+        system=[{"type": "text", "text": NPC_TALK_RULES, "cache_control": {"type": "ephemeral"}}],
+        messages=[{"role": "user", "content": context}],
+    )
+    if response.stop_reason == "refusal":
+        raise RuntimeError("refusal")
+    raw = next((blk.text for blk in response.content if blk.type == "text"), "")
+    data = json.loads(raw)
+    lines = [(a.id if ln["speaker"] == "A" else b.id, ln["text"].strip()) for ln in data["lines"] if ln["text"].strip()][:6]
+    effect = {"amical": 1.0, "neutre": 0.3, "tendu": -1.0}[data["tone"]]
+    return {"lines": lines, "topic": data["topic"][:60], "effect": effect}

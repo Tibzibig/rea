@@ -24,6 +24,9 @@ INTENTS: list[tuple[str, list[str]]] = [
     ("ask_name", [r"comment (tu t'appelles|vous vous appelez|t'appelles)", r"\bton (pr[ée])?nom\b", r"votre nom", r"qui es[- ]tu", r"vous [êe]tes qui", r"t'es qui"]),
     ("how", [r"[çc]a va", r"comment (vas|allez|tu vas)", r"la forme", r"quoi de beau"]),
     ("gossip", [r"tu connais", r"vous connaissez", r"quoi de neuf", r"des nouvelles", r"potins?", r"ragots?", r"rumeurs?", r"il se passe quoi", r"ce qui se passe"]),
+    ("origin", [r"d'o[ùu] (tu viens|viens-tu|vous venez|venez-vous|tu es|vous [êe]tes)", r"originaire", r"tu viens d'o[ùu]"]),
+    ("food", [r"manger", r"\bplat\b", r"cuisine pr[ée]f[ée]r", r"tu aimes quoi comme", r"\bfaim\b"]),
+    ("feel", [r"tu as l'air", r"vous avez l'air", r"[çc]a n'a pas l'air", r"qu'est-ce qui (ne )?va pas", r"tu (es|t'es) (triste|f[âa]ch)"]),
     ("job", [r"travail", r"boulot", r"m[ée]tier", r"dans la vie", r"\bjob\b", r"tu bosses", r"profession"]),
     ("activity", [r"tu fais quoi", r"que fais", r"qu'est-ce que tu fais", r"o[ùu] (tu vas|vas-tu|allez-vous)", r"tu vas o[ùu]"]),
     ("home", [r"o[ùu] (tu habites|habites-tu|vous habitez)", r"\bhabite"]),
@@ -68,6 +71,9 @@ class OfflineEngine:
 
     # -------------------------------------------------------------- salutation
     def greeting(self, world, npc, player) -> str:
+        return persona.stylize(npc, self._greeting(world, npc, player), self.rng, world.clock.minutes, opener=True)
+
+    def _greeting(self, world, npc, player) -> str:
         rel = world.relations.get(npc.id, player.id)
         tu = persona.uses_tu(npc, rel)
         name = world.known_name(npc, player)
@@ -111,6 +117,8 @@ class OfflineEngine:
         name = world.known_name(npc, player)
         intents = detect(text)
         kinds = [k for k, _ in intents]
+        if "food" in kinds or "origin" in kinds:      # question précise : pas de réponse générique « parle-moi de toi »
+            kinds = [k for k in kinds if k != "self"]
         out = {"reply": "", "emotion": "neutre", "affinity_change": 0, "remember": "", "learned_player_name": "",
                "action": "none", "place": ""}
         parts: list[str] = []
@@ -273,6 +281,29 @@ class OfflineEngine:
             parts.append(self._pick(npc.id, [f"À plus{nm} !", f"Bonne journée{nm} !" if world.clock.hour < 18 else f"Bonne soirée{nm} !", f"Au revoir{nm}, à bientôt j'espère."]))
             out["action"] = "end_conversation"
 
+        prof = npc.profile or {}
+        if "origin" in kinds and prof:
+            parts.append(self._pick(npc.id, [f"Je viens de {prof['origin']}.", f"Moi ? De {prof['origin']}, à la base.",
+                                             f"Je suis originaire de {prof['origin']}. Et {prof.get('event_1p', 'je suis ici depuis longtemps')}."]))
+        if "food" in kinds and prof:
+            parts.append(self._pick(npc.id, [f"Ce que je préfère ? {prof['likes'].capitalize()}, sans hésiter.",
+                                             f"J'adore {prof['likes']}. Par contre {prof['dislikes']}, très peu pour moi."
+                                             if prof['likes'] != prof['dislikes'] else f"J'adore {prof['likes']}."]))
+        if "feel" in kinds:
+            emo = npc.current_emotion(world.clock.minutes)
+            why = next((m.text for m in npc.memory.recall(world.clock.minutes, k=3) if abs(m.valence) > 0.3), "")
+            if emo in ("en colère", "triste", "effrayé", "méfiant"):
+                parts.append(f"Oui… je suis {emo}." + (f" {why}" if why else ""))
+                if rel and rel.affinity > 20:
+                    out["affinity_change"] += 2
+            elif emo in ("joyeux", "amusé"):
+                parts.append("Non, au contraire, je suis de bonne humeur !")
+            else:
+                parts.append("Ça va, juste une journée normale.")
+        if "self" in kinds and prof and rel and rel.affinity > 60 and self.rng.random() < 0.5:
+            parts.append(f"Je vais te confier un truc : je {prof['secret']}. Garde-le pour toi.")
+            out["remember"] = out["remember"] or "J'ai confié un secret à cette personne."
+
         if not parts:
             if "yes" in kinds:
                 parts.append(self._pick(npc.id, ["D'accord.", "Ah, bien.", "Je vois."]))
@@ -293,7 +324,7 @@ class OfflineEngine:
         if npc.needs["energy"] < 20 and out["action"] == "none" and self.rng.random() < 0.4:
             parts.append("Bon, excuse-moi, je suis crevé." if tu else "Excusez-moi, je suis épuisé.")
             out["action"] = "end_conversation"
-        out["reply"] = " ".join(p for p in parts if p).strip()
+        out["reply"] = persona.stylize(npc, " ".join(p for p in parts if p).strip(), self.rng, world.clock.minutes)
         if out["affinity_change"] > 0:
             out["emotion"] = out["emotion"] if out["emotion"] != "neutre" else "joyeux"
         return out

@@ -196,3 +196,128 @@ def test_claude_request_against_local_mock(monkeypatch):
     assert npc.name in body["system"][1]["text"]
     assert w.known_name(npc, p) == "Alex"
     assert any("poliment" in m.text for m in npc.memory.about(p.id))
+
+
+# ---------------------------------------------------------------- V2 : personnalités et conversations entre habitants
+def test_profiles_are_unique_and_shape_speech():
+    import random as _r
+
+    from livingcity.ai import persona
+    from livingcity.config import SimConfig
+    from livingcity.sim.world import WorldSim
+    w = WorldSim(SimConfig(seed=3, population=200))
+    profiles = {(n.profile["backstory"], n.profile["speech_style"], n.profile["likes"], n.profile["secret"]) for n in w.npcs}
+    assert len(profiles) >= 190, "chaque habitant doit avoir une personnalité (quasi) unique"
+    styles = {n.profile["speech_style"] for n in w.npcs}
+    assert len(styles) == 8
+    voices = {n.profile["voice_seed"] for n in w.npcs}
+    assert len(voices) > 190
+    argot = next(n for n in w.npcs if n.profile["speech_style"] == "argot")
+    sec = next(n for n in w.npcs if n.profile["speech_style"] == "sec")
+    rng = _r.Random(1)
+    assert "Wesh" in persona.stylize(argot, "Bonjour, je ne sais pas.", rng, 0)
+    assert persona.stylize(sec, "Bien sûr. Je travaille au café. C'est sympa.", rng, 0).count(".") == 2
+
+
+def test_offline_answers_use_profile_and_emotion():
+    from livingcity.ai.offline import OfflineEngine
+    from livingcity.config import SimConfig
+    from livingcity.sim.world import WorldSim
+    w = WorldSim(SimConfig(seed=4, population=120))
+    p = w.add_player("Alex")
+    npc = w.npcs[5]
+    eng = OfflineEngine(seed=1)
+    r = eng.reply(w, npc, p, "D'où tu viens ?", [])
+    assert npc.profile["origin"] in r["reply"] or npc.profile["origin"].split()[-1] in r["reply"]
+    r = eng.reply(w, npc, p, "Tu aimes quoi comme plat ?", [])
+    assert npc.profile["likes"].lower() in r["reply"].lower()
+    npc.feel("triste", 0.9, w.clock.minutes, 120)
+    r = eng.reply(w, npc, p, "Tu as l'air triste", [])
+    assert "triste" in r["reply"]
+
+
+def test_local_npc_exchange_is_coherent():
+    import random as _r
+
+    from livingcity.ai.npc_talk import ConversationDirector, first_person, local_exchange
+    from livingcity.config import SimConfig
+    from livingcity.sim.world import WorldSim
+    assert first_person("se plaint du bruit des voitures") == "je me plains du bruit des voitures"
+    assert first_person("adore l'ambiance du quartier") == "j'adore l'ambiance du quartier"
+    w = WorldSim(SimConfig(seed=8, population=150, start_hour=10))
+    p = w.add_player("Alex")
+    rng = _r.Random(2)
+    a, b = w.npcs[10], w.npcs[11]
+    for _ in range(30):
+        res = local_exchange(w, a, b, rng)
+        assert 2 <= len(res["lines"]) <= 6
+        speakers = [s for s, _ in res["lines"]]
+        assert set(speakers) <= {a.id, b.id} and speakers[0] == a.id
+        assert all(t and "{" not in t for _, t in res["lines"])
+    # Hostiles : échange glacial et effet négatif.
+    w.relations.adjust(a.id, b.id, affinity=-80, familiarity=30)
+    w.relations.adjust(b.id, a.id, affinity=-80, familiarity=30)
+    assert local_exchange(w, a, b, rng)["effect"] < 0
+    # Le directeur déclenche de vraies conversations près du joueur, au parc.
+    for i, n in enumerate(w.npcs[20:40]):
+        w._unseat(n)
+        n.inside, n.path = None, []
+        n.pos = (w.park.door[0] + (i % 5) * 1.2, w.park.door[1] + 3 + (i // 5) * 1.2)
+        n.activity, n.until = "stroll", w.clock.minutes + 300
+        n.wander_until = 1e9
+    p.pos = w.park.door
+    w._recompute_tiers()
+    director = ConversationDirector(w, None, seed=1, interval=1.0)
+    talks = []
+    for _ in range(400):
+        w.update(0.25)
+        director.tick(0.25)
+        talks += [e for e in w.drain_events() if e.kind == "npc_talk"]
+    assert director.stats["local"] >= 3 and len(talks) >= 6
+    assert any(m.kind == "talk" and m.about.startswith("npc:") for n in w.npcs[20:40] for m in n.memory.episodes)
+
+
+def test_claude_npc_exchange_against_fake_server():
+    """Requête réelle du SDK vers un faux serveur local : vérifie le format envoyé et le décodage."""
+    import json as _json
+    import threading as _th
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from livingcity.ai import claude_engine
+    from livingcity.config import SimConfig
+    from livingcity.sim.world import WorldSim
+    seen = {}
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = _json.loads(self.rfile.read(int(self.headers["content-length"])))
+            seen["body"] = body
+            out = {"topic": "le marché", "tone": "amical",
+                   "lines": [{"speaker": "A", "text": "Tu es allé au marché ?"}, {"speaker": "B", "text": "Oui, ce matin !"}]}
+            msg = {"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"], "stop_reason": "end_turn",
+                   "content": [{"type": "text", "text": _json.dumps(out)}], "usage": {"input_tokens": 10, "output_tokens": 10}}
+            data = _json.dumps(msg).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    _th.Thread(target=srv.serve_forever, daemon=True).start()
+    import anthropic
+    eng = claude_engine.ClaudeEngine.__new__(claude_engine.ClaudeEngine)
+    eng.client = anthropic.Anthropic(api_key="test", base_url=f"http://127.0.0.1:{srv.server_port}")
+    eng.model, eng.effort, eng.max_tokens = "claude-opus-5-5", "low", 600
+    w = WorldSim(SimConfig(seed=9, population=60))
+    a, b = w.npcs[0], w.npcs[1]
+    res = claude_engine.npc_exchange(eng, w, a, b)
+    srv.shutdown()
+    assert res["lines"] == [(a.id, "Tu es allé au marché ?"), (b.id, "Oui, ce matin !")]
+    assert res["effect"] == 1.0 and res["topic"] == "le marché"
+    body = seen["body"]
+    assert body["output_config"]["format"]["schema"]["required"] == ["topic", "tone", "lines"]
+    assert a.profile["speech_desc"] in body["messages"][0]["content"]

@@ -41,6 +41,13 @@ LIFE_EVENTS = ["a perdu son père il y a deux ans", "vient de divorcer", "s'est 
                "a grandi dans ce quartier et n'en est jamais parti", "a changé de métier à quarante ans",
                "a été champion de natation au lycée", "a failli devenir comédien", "vient de devenir grand-parent",
                "a passé dix ans à l'étranger", "a un chien nommé Biscotte"]
+# Les mêmes événements, racontés à la première personne (même ordre).
+LIFE_EVENTS_1P = ["j'ai perdu mon père il y a deux ans", "je viens de divorcer", "je me suis installé ici il y a six mois",
+                  "j'ai gagné un petit tournoi local l'an dernier", "j'ai fait le tour du monde à vingt ans",
+                  "j'ai ouvert puis fermé un restaurant", "j'élève seul mes enfants", "je m'occupe de ma mère malade",
+                  "j'ai grandi dans ce quartier et je n'en suis jamais parti", "j'ai changé de métier à quarante ans",
+                  "j'ai été champion de natation au lycée", "j'ai failli devenir comédien", "je viens de devenir grand-parent",
+                  "j'ai passé dix ans à l'étranger", "j'ai un chien qui s'appelle Biscotte"]
 SPEECH = [
     ("familier", "parle de façon familière et détendue, avec des expressions de tous les jours"),
     ("soutenu", "s'exprime avec soin, un vocabulaire précis et un ton poli"),
@@ -227,6 +234,17 @@ class NPC:
         self.pose = ""
 
 
+FEMININE = {"caissier": "caissière", "gérant de supérette": "gérante de supérette", "serveur": "serveuse",
+            "barman": "barmaid", "développeur": "développeuse", "graphiste": "graphiste",
+            "chargé de clientèle": "chargée de clientèle", "agent de police": "agente de police", "livreur": "livreuse",
+            "magasinier": "magasinière", "infirmier": "infirmière", "médecin": "médecin", "mécanicien": "mécanicienne",
+            "retraité": "retraitée", "étudiant": "étudiante", "artiste indépendant": "artiste indépendante"}
+
+
+def feminine(title: str) -> str:
+    return FEMININE.get(title, title)
+
+
 def generate_population(city, count: int, rng: random.Random) -> list[NPC]:
     homes = [b for b in city.buildings.values() if b.kind in ("home", "apartment")]
     workplaces = [b for b in city.buildings.values() if b.kind in JOB_TITLES]
@@ -291,7 +309,8 @@ def generate_population(city, count: int, rng: random.Random) -> list[NPC]:
         npc = NPC(
             id=f"npc:{i}", first=first, last=last, gender=gender, age=age, traits=traits,
             interests=rng.sample(INTERESTS, 2), goal=rng.choice(GOALS), quirk=rng.choice(QUIRKS),
-            home=home.id, workplace=work.id if work else None, job_kind=kind, job_title=title,
+            home=home.id, workplace=work.id if work else None, job_kind=kind,
+            job_title=feminine(title) if gender == "f" else title,
             wage=wage, work_start=float(ws), work_end=float(we), wake=round(wake, 2), bed=round(bed % 24, 2),
             appearance=app, money=round(rng.uniform(20, 400), 0),
             speed=rng.uniform(1.2, 1.6) * (0.85 if age > 65 else 1.0),
@@ -329,12 +348,14 @@ def generate_profile(npc: NPC, rng: random.Random) -> dict:
         weights.append(max(0.05, w))
     style, style_desc = rng.choices(styles, weights)[0]
     origin = rng.choice(ORIGINS)
-    event = rng.choice(LIFE_EVENTS)
+    k = rng.randrange(len(LIFE_EVENTS))
+    event = LIFE_EVENTS[k]
     family = rng.choice(["vit seul(e)", "vit en couple", "vit avec ses enfants", "vit en colocation", "vit avec ses parents"]
                         if npc.age < 30 else ["vit seul(e)", "vit en couple", "vit avec ses enfants", "est veuf/veuve"])
     return {
         "origin": origin,
         "backstory": f"Originaire de {origin}, {npc.first} {event}. {npc.first} {family}.",
+        "event_1p": LIFE_EVENTS_1P[k],
         "speech_style": style,
         "speech_desc": style_desc,
         "catchphrase": rng.choice(CATCHPHRASES[style]),

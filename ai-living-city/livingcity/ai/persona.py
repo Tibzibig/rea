@@ -117,3 +117,83 @@ def activity_first_person(world, npc) -> str:
         "socialize": "je retrouve des amis", "stroll": "je me promène", "relax": "je me repose", "sleep": "j'essayais de dormir",
         "chase": "je poursuis quelqu'un", "clinic": "je vais me faire soigner",
     }.get(npc.activity, "je traîne un peu") + where
+
+
+# ---------------------------------------------------------------- façon de parler (V2)
+_ARGOT = [("Bonjour", "Wesh"), ("bonjour", "wesh"), ("Je ne sais pas", "J'sais pas"), ("je ne sais pas", "j'sais pas"),
+          ("C'est vraiment", "C'est trop"), ("fatigué", "crevé"), ("argent", "thunes"), ("voiture", "caisse"),
+          ("Vraiment", "Grave"), ("D'accord", "Ça marche"), ("travail", "taf"), ("Super", "Trop bien")]
+_SOUTENU = [("Salut", "Bonjour"), ("Ouais", "Oui"), ("crevé", "épuisé"), ("boulot", "travail"), ("Ha !", "Ah !"),
+            ("T'es", "Vous êtes"), ("Bof", "Disons que")]
+_EMO_OPENERS = {
+    "en colère": ["Désolé, je suis à cran.", "Excuse-moi, je suis énervé."],
+    "triste": ["Pardon, je n'ai pas trop le moral.", "Excuse-moi, je suis un peu triste aujourd'hui."],
+    "effrayé": ["Vous m'avez fait peur…", "Je suis encore secoué…"],
+    "joyeux": ["Ah, quelle bonne journée !", "Je suis de super humeur !"],
+    "amusé": ["Ha ha !"],
+    "méfiant": ["Hm.", "Qu'est-ce que vous me voulez, au juste ?"],
+}
+
+
+def stylize(npc, text: str, rng, now: float, opener: bool = False) -> str:
+    """Applique le style de parole propre à l'habitant (et son émotion du moment)."""
+    prof = npc.profile or {}
+    style = prof.get("speech_style", "")
+    if not text:
+        return text
+    if style == "argot":
+        for a, b in _ARGOT:
+            text = text.replace(a, b)
+    elif style == "soutenu":
+        for a, b in _SOUTENU:
+            text = text.replace(a, b)
+    elif style == "sec":
+        sentences = text.split(". ")
+        if len(sentences) > 2:               # va droit au but : deux phrases au plus
+            text = ". ".join(sentences[:2])
+            text = text if text.endswith((".", "!", "?", "…")) else text + "."
+    elif style == "timide" and rng.random() < 0.5:
+        text = "Euh… " + text[0].lower() + text[1:]
+    elif style == "bavard" and rng.random() < 0.35:
+        text += " " + rng.choice([f"D'ailleurs, {_life_event(npc)}.", f"Moi, je viens de {prof.get('origin', 'loin')}, d'ailleurs.",
+                                  f"Et sinon, j'adore {prof.get('likes', 'la cuisine')}, mais bon, je m'égare."])
+    elif style == "chaleureux" and rng.random() < 0.3:
+        text += " " + rng.choice(["Prends soin de toi, hein.", "Ça me fait plaisir de discuter."])
+    catch = prof.get("catchphrase", "")
+    farewell = any(w in text.lower() for w in ("à plus", "prochaine", "bientôt", "je file", "bonne journée", "au revoir"))
+    if catch and rng.random() < 0.15 and catch not in text and not farewell:
+        text = f"{catch} {text[0].lower()}{text[1:]}" if catch.endswith((",", ":")) else f"{text} {catch}"
+    emo = npc.current_emotion(now) if hasattr(npc, "current_emotion") else "neutre"
+    if opener and emo in _EMO_OPENERS and npc.emotion_intensity > 0.35:
+        text = rng.choice(_EMO_OPENERS[emo]) + " " + text
+    return fix_fr(text.replace("  ", " ").strip())
+
+
+def _life_event(npc) -> str:
+    return (npc.profile or {}).get("event_1p", "j'ai toujours vécu par ici")
+
+
+_CONTRACT = [(" à le ", " au "), (" à les ", " aux "), (" de le ", " du "), (" de les ", " des "),
+             (" À le ", " Au "), (" je a", " j'a"), (" je ai", " j'ai")]
+
+
+def fix_fr(text: str) -> str:
+    """Contractions françaises oubliées par l'assemblage des phrases (« à le jazz » -> « au jazz »)."""
+    t = " " + text
+    for a, b in _CONTRACT:
+        t = t.replace(a, b)
+    return t[1:]
+
+
+def profile_lines(npc) -> list[str]:
+    """Résumé de la personnalité unique, pour la fiche envoyée à Claude."""
+    p = npc.profile or {}
+    if not p:
+        return []
+    return [
+        f"Histoire : {p['backstory']}",
+        f"Façon de parler : {p['speech_desc']} (expression fétiche : « {p['catchphrase']} »).",
+        f"Aime : {p['likes']}. N'aime pas : {p['dislikes']}. Peur : {p['fear']}.",
+        f"Avis sur le quartier : {p['opinion']}.",
+        f"Secret (ne le révèle qu'à quelqu'un de très proche, opinion > 60) : {p['secret']}.",
+    ]
