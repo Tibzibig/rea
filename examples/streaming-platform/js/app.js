@@ -3,6 +3,7 @@ import { SHADE_DEFS } from "./art.js";
 import { $, html } from "./dom.js";
 import { fallback, onRender, route, start } from "./router.js";
 import { loadCatalog } from "./catalog.js";
+import { applyTheme } from "./theme.js";
 import { account, activeProfile, isAdmin, refresh } from "./store.js";
 import { mountAdmin } from "./views/admin.js";
 import { mountAccount, mountHelp } from "./views/account.js";
@@ -107,6 +108,7 @@ onRender((current, samePage) => {
 
 // Load the session and catalog from the API before the first render.
 async function boot() {
+  applyTheme();
   try {
     await Promise.all([refresh(), loadCatalog()]);
   } catch {

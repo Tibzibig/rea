@@ -131,6 +131,17 @@ function render(title, episode) {
       ${SPEEDS.map((s) => html`<button data-speed="${s}" class="${s === 1 ? "on" : ""}">${s}x</button>`)}
     </div>
     <div class="player-panel episodes-panel" data-panel="episodes" hidden></div>
+    <button class="btn btn-glass player-corner" data-p="skipintro" hidden>
+      Skip intro
+    </button>
+    <button
+      class="btn btn-light player-corner"
+      data-p="next"
+      data-credits
+      hidden
+    >
+      &#9654; Next episode
+    </button>
     <div class="up-next" hidden>
       <p>Next episode in <span data-countdown>10</span></p>
       <button class="btn btn-light" data-p="next">&#9654; Next episode</button>
@@ -184,7 +195,23 @@ function createSession(root, title, episode) {
   };
 }
 
+// Demo timing for episode intros and end credits (seconds).
+const INTRO = { from: 2, to: 20 };
+const CREDITS = 12;
+
+function updateCorner(s) {
+  const series = Boolean(s.episode) && s.duration > INTRO.to * 2;
+  const inIntro = series && s.time >= INTRO.from && s.time < INTRO.to;
+  const inCredits =
+    Boolean(nextEpisode(s.title, s.episode)) &&
+    s.duration - s.time <= CREDITS &&
+    $(".up-next", s.root).hidden;
+  $("[data-p=skipintro]", s.root).hidden = !inIntro;
+  $("[data-credits]", s.root).hidden = !inCredits;
+}
+
 function updateUi(s) {
+  updateCorner(s);
   const pct = (s.time / s.duration) * 100;
   $(".seek-fill", s.root).style.width = `${pct}%`;
   $(".seek-thumb", s.root).style.left = `${pct}%`;
@@ -511,6 +538,7 @@ function bindControls(s) {
     fwd: () => seekTo(s, s.time + 10),
     mute: () => setVolume(s, s.volume || 1, !s.muted),
     next: () => goNext(s),
+    skipintro: () => seekTo(s, INTRO.to),
     episodes: () => togglePanel(s, "episodes"),
     speed: () => togglePanel(s, "speed"),
     subs: () => toggleSubs(s),

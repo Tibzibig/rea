@@ -3,6 +3,7 @@
 import { formatRuntime, getTitle } from "../catalog.js";
 import { cardArt, posterArt } from "../art.js";
 import { $, $$, el, html, raw, toast } from "../dom.js";
+import { startPreview } from "../preview.js";
 import { navigate, setQuery } from "../router.js";
 import {
   inMyList,
@@ -109,8 +110,11 @@ function setupRow(row) {
 
 let hoverTimer;
 let preview;
+let previewClip = null;
 
 function hidePreview() {
+  previewClip?.stop();
+  previewClip = null;
   preview?.remove();
   preview = null;
 }
@@ -177,6 +181,7 @@ function showPreview(cardButton) {
   preview.addEventListener("mouseleave", removePreview);
   preview.addEventListener("click", (event) => onPreviewAction(event, title));
   document.body.append(preview);
+  previewClip = startPreview($(".preview-art", preview), title, { delay: 600 });
 }
 
 function onPreviewAction(event, title) {

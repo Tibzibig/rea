@@ -3,6 +3,7 @@
 import { formatRuntime, getTitle, similarTo } from "../catalog.js";
 import { backdropArt, cardArt } from "../art.js";
 import { $, $$, el, html, raw, toast } from "../dom.js";
+import { previewsMuted, setPreviewsMuted, startPreview } from "../preview.js";
 import { navigate, setQuery } from "../router.js";
 import {
   activeProfile,
@@ -17,6 +18,20 @@ let dialog = null;
 let openedId = null;
 let returnFocus = null;
 
+// Progress is stored per title for the last episode played, so only that
+// episode shows a bar.
+function episodeProgress(title, e) {
+  const p = progressFor(title.id);
+  if (!p || p.episodeKey !== `s${e.season}e${e.number}`) return "";
+  return `<span class="card-progress ep-progress"><span style="width:${Math.round((p.position / p.duration) * 100)}%"></span></span>`;
+}
+
+function resumeLabel(title, resume) {
+  if (!resume) return "Play";
+  const m = /^s(\d+)e(\d+)$/.exec(resume.episodeKey ?? "");
+  return m ? `Resume S${m[1]}:E${m[2]}` : "Resume";
+}
+
 function episodeList(title, season) {
   return title.episodes
     .filter((e) => e.season === season)
@@ -26,7 +41,7 @@ function episodeList(title, season) {
           <button class="episode" data-episode="s${e.season}e${e.number}">
             <span class="ep-num">${e.number}</span>
             <span class="ep-art"
-              >${raw(cardArt({ ...title, name: e.title, hue: (title.hue + e.number * 23) % 360 }))}</span
+              >${raw(cardArt({ ...title, name: e.title, hue: (title.hue + e.number * 23) % 360 }))}${raw(episodeProgress(title, e))}</span
             >
             <span class="ep-text"
               ><span class="ep-head"
@@ -40,9 +55,15 @@ function episodeList(title, season) {
 
 function episodesSection(title) {
   if (title.kind !== "series") return "";
+  // Open on the season of the episode being watched.
+  const m = /^s(\d+)e/.exec(progressFor(title.id)?.episodeKey ?? "");
+  const current = m ? Number(m[1]) : 1;
   const options = Array.from(
     { length: title.seasons },
-    (_, i) => html`<option value="${i + 1}">Season ${i + 1}</option>`,
+    (_, i) =>
+      html`<option value="${i + 1}" ${raw(i + 1 === current ? "selected" : "")}>
+        Season ${i + 1}
+      </option>`,
   );
   return html`<section class="modal-section">
     <div class="section-head">
@@ -52,7 +73,7 @@ function episodesSection(title) {
       </select>
     </div>
     <ol class="episode-list">
-      ${episodeList(title, 1)}
+      ${episodeList(title, current)}
     </ol>
   </section>`;
 }
@@ -82,7 +103,7 @@ function render(title, signedIn) {
   const listed = signedIn && inMyList(title.id);
   const actions = signedIn
     ? html`<button class="btn btn-light" data-act="play">
-          &#9654; ${resume ? "Resume" : "Play"}
+          &#9654; ${resumeLabel(title, resume)}
         </button>
         <button
           class="round-btn"
@@ -122,6 +143,11 @@ function render(title, signedIn) {
       </button>
       <div class="modal-hero">
         ${raw(backdropArt(title))}
+        ${raw(
+          signedIn
+            ? '<button class="round-btn modal-sound" data-modal-sound aria-label="Turn sound on" hidden>&#128263;</button>'
+            : "",
+        )}
         <div class="modal-hero-copy">
           <h2>${title.name}</h2>
           <div class="modal-actions">${raw(actions)}</div>
@@ -223,8 +249,42 @@ function bind(title, signedIn) {
   if (select) bindEpisodes();
 }
 
+let heroClip = null;
+
+function stopHeroClip() {
+  heroClip?.stop();
+  heroClip = null;
+}
+
+// Signed-in viewers get a muted clip behind the title, like the billboard.
+function startHeroClip(title) {
+  const hero = $(".modal-hero", dialog);
+  const sound = $("[data-modal-sound]", dialog);
+  if (!sound) return;
+  const update = () => {
+    sound.hidden = false;
+    sound.innerHTML = previewsMuted() ? "&#128263;" : "&#128266;";
+    sound.setAttribute(
+      "aria-label",
+      previewsMuted() ? "Turn sound on" : "Turn sound off",
+    );
+  };
+  heroClip = startPreview(hero, title, { delay: 700 });
+  sound.addEventListener("click", () => {
+    setPreviewsMuted(!previewsMuted());
+    update();
+  });
+  update();
+}
+
+function announce(open) {
+  document.dispatchEvent(new CustomEvent("lumen-modal", { detail: { open } }));
+}
+
 function teardown() {
   if (!dialog) return;
+  stopHeroClip();
+  announce(false);
   dialog.close();
   dialog.remove();
   dialog = null;
@@ -244,6 +304,7 @@ export function syncModal(route) {
   if (id === openedId) return;
   const wasOpen = Boolean(dialog);
   if (!wasOpen) returnFocus = document.activeElement;
+  stopHeroClip();
   dialog?.remove();
   const signedIn = Boolean(activeProfile());
   dialog = el(render(title, signedIn));
@@ -253,4 +314,6 @@ export function syncModal(route) {
   dialog.showModal();
   dialog.scrollTop = 0;
   bind(title, signedIn);
+  if (signedIn) startHeroClip(title);
+  announce(true);
 }

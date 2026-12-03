@@ -13,6 +13,7 @@ import {
   setPlan,
   viewingHistory,
 } from "../store.js";
+import { THEMES, currentTheme, setTheme } from "../theme.js";
 import { PLANS } from "./auth.js";
 import { formatTime } from "./player.js";
 
@@ -106,6 +107,23 @@ export function mountAccount(root) {
       </form>
     </section>
     <section class="account-card">
+      <h2>Appearance</h2>
+      <label class="check"
+        >Theme
+        <select class="theme-select" aria-label="Theme">
+          ${THEMES.map(
+            ([id, label]) =>
+              html`<option
+                value="${id}"
+                ${raw(id === currentTheme() ? "selected" : "")}
+              >
+                ${label}
+              </option>`,
+          )}
+        </select></label
+      >
+    </section>
+    <section class="account-card">
       <h2>Profiles</h2>
       <ul class="account-profiles">
         ${acct.profiles.map(
@@ -125,6 +143,9 @@ export function mountAccount(root) {
     </section>
   </main>`;
   renderActivity(root);
+  $(".theme-select", root).addEventListener("change", (event) => {
+    setTheme(event.target.value);
+  });
   $(".account-plans", root).addEventListener("submit", async (event) => {
     event.preventDefault();
     await setPlan(event.target.plan.value);

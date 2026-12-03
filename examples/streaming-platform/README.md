@@ -46,10 +46,13 @@ screenshots. It needs the `playwright` package and a Chromium build.
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | Signed-out home | Hero with email capture, trending row, feature cards, single-open FAQ accordion, footer, language picker (EN/FR/ES)                          |
 | Accounts        | Sign-up with plan choice, sign-in, sign-out, plan change, cancellation; scrypt password hashes; HttpOnly session cookies; login rate limit   |
-| Profiles        | Up to five per account, add/edit/delete, kids profiles limited to G/PG titles (also enforced by the API)                                     |
+| Profiles        | Up to five per account, add/edit/delete, kids profiles limited to G/PG titles (also enforced by the API); short logo ident on selection      |
 | Catalog pages   | Billboard, paged carousels, Top 10, Continue watching, My List, Top picks, "Because you liked", genre rows and filters                       |
-| Details window  | Deep link with `?title=`, Back closes it, ratings, season picker, episodes, similar titles                                                   |
+| Details window  | Deep link with `?title=`, Back closes it, ratings, "Resume S1:E3", season picker on the current season, per-episode progress, similar titles |
+| Video previews  | Muted clips on the billboard (sound toggle, replay at the end), on hover cards and in the details window; paused when off screen             |
 | Player          | Streams MP4 with HTTP Range seeking; play/pause, seek, skip, volume, speed, subtitles, episode list, up-next, full screen, shortcuts, resume |
+| Player extras   | "Skip intro" during the opening seconds of an episode, "Next episode" during the credits                                                     |
+| Appearance      | Account page theme picker: Lumen (violet and amber) or Cinema (black and red); stored on the device                                          |
 | Search          | Server-side search across titles, genres, cast and creators, with related genres                                                             |
 | History         | Viewing activity per profile with removal; progress syncs every 5 seconds                                                                    |
 | Recommendations | Genre affinity from ratings, My List and history, excluding titles the profile already knows                                                 |
@@ -75,6 +78,8 @@ Browser (js/, styles/)  ──fetch──►  server/index.mjs ──► server/
   duration probing and demo video generation.
 - `server/seed-data.mjs`: deterministic generator for the 72 seed titles.
 - `js/store.js`: API client and in-memory session; `js/views/`: pages.
+- `js/preview.js`: shared muted video previews; `js/theme.js`: themes and
+  the logo ident; `styles/motion.css`: their styles.
 
 ### API summary
 

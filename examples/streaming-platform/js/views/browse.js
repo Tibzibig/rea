@@ -14,6 +14,12 @@ import {
   toggleMyList,
   toggleReminder,
 } from "../store.js";
+import {
+  previewAsset,
+  previewsMuted,
+  setPreviewsMuted,
+  startPreview,
+} from "../preview.js";
 import { bindRows, rowMarkup } from "./row.js";
 
 function pool(kind) {
@@ -50,11 +56,91 @@ function billboard(title) {
         </button>
       </div>
     </div>
-    <span class="billboard-rating rating-box">${title.rating}</span>
+    <div class="billboard-side">
+      <button
+        class="round-btn billboard-sound"
+        data-bb="sound"
+        aria-label="Turn sound on"
+        hidden
+      >
+        &#128263;
+      </button>
+      <span class="billboard-rating rating-box">${title.rating}</span>
+    </div>
   </section>`;
 }
 
+// Billboard preview: after a pause the clip plays muted behind the copy, the
+// synopsis fades out, and a sound button appears. When the clip ends the
+// artwork returns and the button turns into "replay". The clip pauses while
+// the billboard is off screen or a details window is open.
+function bindBillboardPreview(root, title) {
+  const section = $(".billboard", root);
+  const art = $(".billboard-art", root);
+  const sound = $("[data-bb=sound]", root);
+  if (!section || !previewAsset(title)) return;
+  let handle;
+  let ended = false;
+  const updateSound = () => {
+    sound.hidden = false;
+    if (ended) {
+      sound.innerHTML = "&#8635;";
+      sound.setAttribute("aria-label", "Replay preview");
+      return;
+    }
+    sound.innerHTML = previewsMuted() ? "&#128263;" : "&#128266;";
+    sound.setAttribute(
+      "aria-label",
+      previewsMuted() ? "Turn sound on" : "Turn sound off",
+    );
+  };
+  const play = (delay) => {
+    ended = false;
+    section.classList.remove("preview-ended");
+    handle = startPreview(art, title, {
+      delay,
+      onEnd: () => {
+        ended = true;
+        section.classList.add("preview-ended");
+        updateSound();
+      },
+    });
+    updateSound();
+  };
+  sound.addEventListener("click", () => {
+    if (ended) play(0);
+    else setPreviewsMuted(!previewsMuted());
+    updateSound();
+  });
+  let visible = true;
+  let modalOpen = false;
+  const sync = () => {
+    const v = handle?.video;
+    if (!v) return;
+    if (visible && !modalOpen) v.play().catch(() => {});
+    else v.pause();
+  };
+  new IntersectionObserver(
+    ([entry]) => {
+      visible = entry.intersectionRatio > 0.3;
+      sync();
+    },
+    { threshold: [0, 0.3, 1] },
+  ).observe(section);
+  const onModal = (event) => {
+    if (!section.isConnected) {
+      document.removeEventListener("lumen-modal", onModal);
+      return;
+    }
+    modalOpen = event.detail.open;
+    sync();
+  };
+  document.addEventListener("lumen-modal", onModal);
+  play(1500);
+}
+
 function bindBillboard(root, title) {
+  bindBillboardPreview(root, title);
   $("[data-bb=play]", root)?.addEventListener("click", () =>
     navigate(`/watch/${title.id}`),
   );

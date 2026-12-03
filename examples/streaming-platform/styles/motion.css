@@ -1,0 +1,215 @@
+/* Cinema theme ------------------------------------------------------------- */
+
+[data-theme="cinema"] {
+  --bg: #121212;
+  --bg-raised: #1e1e1e;
+  --bg-hover: #2a2a2a;
+  --muted: #a8a8a8;
+  --accent: #d6343f;
+  --accent-ink: #fff;
+  --violet: #8c8c8c;
+}
+
+[data-theme="cinema"] .btn-accent:hover {
+  background: #e24a54;
+}
+
+[data-theme="cinema"] .auth-page,
+[data-theme="cinema"] .profiles-page {
+  background:
+    radial-gradient(circle at 20% 10%, rgb(214 52 63 / 0.18), transparent 55%),
+    var(--bg);
+}
+
+[data-theme="cinema"] .feature-card {
+  background: linear-gradient(150deg, #1f1f1f, #2a1214);
+}
+
+[data-theme="cinema"] .app-header.scrolled {
+  background: rgb(18 18 18 / 0.97);
+}
+
+[data-theme="cinema"] .billboard::after {
+  background:
+    linear-gradient(77deg, rgb(0 0 0 / 0.7), transparent 70%),
+    linear-gradient(to bottom, transparent 60%, var(--bg));
+}
+
+[data-theme="cinema"] .title-modal,
+[data-theme="cinema"] .modal-close {
+  background: #181818;
+}
+
+[data-theme="cinema"] .modal-hero::after {
+  background: linear-gradient(to top, #181818, transparent 50%);
+}
+
+[data-theme="cinema"] .similar-card {
+  background: #2f2f2f;
+}
+
+/* Video previews ------------------------------------------------------------ */
+
+.billboard-art,
+.modal-hero,
+.preview-art {
+  position: relative;
+  overflow: hidden;
+}
+
+.preview-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+  pointer-events: none;
+}
+
+.previewing > .preview-video {
+  opacity: 1;
+}
+
+.modal-hero .preview-video {
+  z-index: 0;
+}
+
+.modal-hero-copy,
+.modal-sound {
+  z-index: 2;
+}
+
+.modal-sound {
+  position: absolute;
+  right: 40px;
+  bottom: 48px;
+}
+
+/* While the billboard clip plays, the synopsis folds away and the title
+   settles lower, then both return when the clip ends. */
+.billboard-syn,
+.billboard-title {
+  transition:
+    opacity 0.6s ease,
+    max-height 0.8s ease,
+    transform 0.8s ease;
+}
+
+.billboard-syn {
+  max-height: 8em;
+  overflow: hidden;
+}
+
+.billboard:has(.billboard-art.previewing) .billboard-syn {
+  opacity: 0;
+  max-height: 0;
+}
+
+.billboard:has(.billboard-art.previewing) .billboard-title {
+  transform: scale(0.82) translateY(10%);
+  transform-origin: left bottom;
+}
+
+.billboard-side {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  bottom: 35%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.billboard-side .billboard-rating {
+  position: static;
+}
+
+/* Logo ident ----------------------------------------------------------------- */
+
+.ident {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: grid;
+  place-items: center;
+  background: #000;
+  transition: opacity 0.35s ease;
+}
+
+.ident.out {
+  opacity: 0;
+}
+
+.ident-logo {
+  animation: ident-zoom 1.3s cubic-bezier(0.3, 0, 0.2, 1) both;
+}
+
+.ident-logo .logo {
+  height: clamp(48px, 10vw, 110px);
+}
+
+.ident-flare {
+  position: absolute;
+  width: 60vmin;
+  height: 60vmin;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(245 185 66 / 0.35), transparent 60%);
+  animation: ident-flare 1.3s ease-out both;
+}
+
+[data-theme="cinema"] .ident-flare {
+  background: radial-gradient(circle, rgb(214 52 63 / 0.4), transparent 60%);
+}
+
+@keyframes ident-zoom {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+    filter: blur(6px);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes ident-flare {
+  0% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
+/* Player corner buttons ------------------------------------------------------ */
+
+.player-corner {
+  position: absolute;
+  right: clamp(14px, 3vw, 40px);
+  bottom: 110px;
+  z-index: 3;
+  animation: rise 0.4s ease both;
+}
+
+.ep-art {
+  position: relative;
+}
+
+.ep-progress {
+  left: 6%;
+  right: 6%;
+  bottom: 6px;
+}

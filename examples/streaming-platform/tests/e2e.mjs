@@ -150,7 +150,9 @@ try {
     await page.click("[data-manage]");
     await shot(page, "02-profiles");
     await page.locator("[data-profile]").first().click();
+    await page.waitForSelector(".ident");
     await page.waitForURL(/#\/browse/);
+    await page.waitForSelector(".ident", { state: "detached" });
   });
 
   await step(
@@ -176,6 +178,28 @@ try {
     },
   );
 
+  await step("browse: billboard clip, sound toggle and replay", async () => {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForSelector(".billboard-art.previewing", { timeout: 8000 });
+    const sound = page.locator("[data-bb=sound]");
+    assert.equal(await sound.getAttribute("aria-label"), "Turn sound on");
+    await sound.click();
+    assert.equal(await sound.getAttribute("aria-label"), "Turn sound off");
+    assert.equal(
+      await page.$eval(".billboard-art .preview-video", (v) => v.muted),
+      false,
+    );
+    await sound.click();
+    await page.$eval(".billboard-art .preview-video", (v) => {
+      v.currentTime = v.duration - 0.2;
+    });
+    await page.waitForSelector(".billboard.preview-ended");
+    assert.equal(await sound.getAttribute("aria-label"), "Replay preview");
+    await sound.click();
+    await page.waitForSelector(".billboard-art.previewing");
+    await shot(page, "03b-billboard-clip");
+  });
+
   await step("rows: arrow paging and indicators", async () => {
     const row = page.locator("[data-row=trending]");
     await row.scrollIntoViewIfNeeded();
@@ -193,6 +217,7 @@ try {
     const card = page.locator("[data-row=trending] .card").first();
     await card.hover();
     await page.waitForSelector(".preview-card");
+    await page.waitForSelector(".preview-card .preview-art.previewing");
     await page.click(".preview-card [data-act=list]");
     await page.waitForSelector("#toast.show");
     await shot(page, "04-preview");
@@ -207,6 +232,8 @@ try {
       await page.click("[data-bb=info]");
       await page.waitForSelector(".title-modal[open]");
       assert.match(page.url(), /title=t\d+/);
+      await page.waitForSelector(".modal-hero.previewing");
+      assert.ok(await page.isVisible("[data-modal-sound]"));
       await page.click("[data-rate=love]");
       assert.ok(await page.locator("[data-rate=love].on").isVisible());
       const firstName = await page.textContent(".modal-hero-copy h2");
@@ -248,6 +275,11 @@ try {
     "player: plays, pause, seek, skip, speed, subs, volume, panels",
     async () => {
       await page.waitForSelector(".player[data-state=playing]");
+      await page.waitForSelector("[data-p=skipintro]:not([hidden])");
+      await page.click("[data-p=skipintro]");
+      const after = await page.$eval(".player-video", (v) => v.currentTime);
+      assert.ok(after >= 19.5, `skip intro landed at ${after}`);
+      assert.ok(await page.isHidden("[data-p=skipintro]"));
       await shot(page, "06-player");
       await page.keyboard.press("Space");
       await page.waitForSelector(".player[data-state=paused]");
@@ -286,8 +318,11 @@ try {
     await page.waitForSelector(".player");
     const seek = page.locator(".seek");
     const box = await seek.boundingBox();
+    await page.mouse.click(box.x + box.width * 0.9, box.y + box.height / 2);
+    await page.waitForSelector("[data-credits]:not([hidden])");
     await page.mouse.click(box.x + box.width - 1, box.y + box.height / 2);
     await page.waitForSelector(".up-next:not([hidden])");
+    assert.ok(await page.isHidden("[data-credits]"));
     await page.click(".up-next [data-p=next]");
     await page.waitForURL(/ep=s2e3/);
   });
@@ -297,6 +332,13 @@ try {
     await page.keyboard.press("ArrowRight");
     await page.click("[data-p=back]");
     await page.waitForURL(/#\/browse/);
+    await page.waitForSelector(".title-modal[open]");
+    assert.match(await page.textContent("[data-act=play]"), /Resume S2:E3/);
+    assert.equal(await page.inputValue(".season-select"), "2");
+    assert.equal(
+      await page.locator("[data-episode=s2e3] .ep-progress").count(),
+      1,
+    );
     await page.click("[data-close]");
     await page.waitForSelector("[data-row=continue] .card-progress");
   });
@@ -355,6 +397,26 @@ try {
     await page.click(".account-plans .plan-card:has(input[value=basic])");
     await page.click(".account-plans button[type=submit]");
     await page.waitForSelector("#toast.show");
+  });
+
+  await step("account: cinema theme persists after reload", async () => {
+    await page.selectOption(".theme-select", "cinema");
+    assert.equal(
+      await page.evaluate(() => document.documentElement.dataset.theme),
+      "cinema",
+    );
+    await page.reload();
+    await page.waitForSelector(".theme-select");
+    assert.equal(
+      await page.evaluate(() => document.documentElement.dataset.theme),
+      "cinema",
+    );
+    await shot(page, "11-account-cinema");
+    await page.goto(`${base}#/browse`);
+    await page.waitForSelector(".billboard");
+    await shot(page, "11b-browse-cinema");
+    await page.goto(`${base}#/account`);
+    await page.selectOption(".theme-select", "lumen");
   });
 
   await step("auth: sign out, wrong password, sign back in", async () => {

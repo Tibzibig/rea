@@ -3,6 +3,7 @@
 import { LOGO, avatar } from "../art.js";
 import { $, $$, html, raw, toast } from "../dom.js";
 import { navigate } from "../router.js";
+import { playIdent } from "../theme.js";
 import {
   account,
   addProfile,
@@ -134,6 +135,7 @@ export function mount(root) {
         return;
       }
       await selectProfile(profile.id);
+      await playIdent(LOGO);
       navigate("/browse");
     });
   }
