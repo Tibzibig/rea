@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import Anthropic from "@anthropic-ai/sdk";
-import { RESIDENTS, localReply, normalize } from "./dialogue.js";
+import { RESIDENTS, localReply, lirePhrase } from "./dialogue.js";
 
 const INFO = window.RESIDENT_INFO;
 const $ = (id) => document.getElementById(id);
@@ -313,7 +313,7 @@ function startTalk(r) {
   $("dialog").style.display = "block";
   $("hint").style.display = "none";
   $("dialogInfo").textContent = `${r.name}, ${r.age} ans, ${r.job} · réponses : ${client ? "Claude" : "moteur local"} · Échap pour terminer`;
-  const opening = localReply(r, m, "", true);
+  const opening = localReply(r, m, "", true).text;
   npcSays(r, opening, conv.token);
   conv.history.push({ role: "assistant", content: opening });
   m.met += 1;
@@ -360,13 +360,11 @@ async function playerSays(text) {
   if (window.speechSynthesis) speechSynthesis.cancel();
   remember(r, "me", text);
   // Faits que l'habitant retient (prénom, gentillesse ou insultes), quel que soit le moteur.
-  const n = normalize(text);
-  const name = text.match(/(?:je m'appelle|je m’appelle|mon (?:pré)?nom (?:c'est|est)|moi c'est|moi c’est)\s+([A-Za-zÀ-ÿ-]{2,20})/i);
-  if (name) m.playerName = name[1][0].toUpperCase() + name[1].slice(1);
-  if (/\b(merci|sympa|gentil|genial|super|bravo|j'adore|tu es (belle|beau|drole))\b/.test(n)) m.affinity += 5;
-  if (/\b(idiot|imbecile|nul|con|conne|deteste|degage|ta gueule|moche|stupide)\b/.test(n)) m.affinity -= 12;
-  const fact = text.match(/je (?:suis|travaille|vis|habite|aime|adore|déteste|deteste)\b[^.!?]{3,60}/i);
-  if (fact) m.facts = [...m.facts.filter((f) => f !== fact[0]), fact[0]].slice(-6);
+  const said = lirePhrase(text);
+  if (said.name) m.playerName = said.name;
+  if (said.kind === "nice") m.affinity += 5;
+  if (said.kind === "insult") m.affinity -= 12;
+  if (said.fact) m.facts = [...m.facts.filter((f) => f !== said.fact), said.fact].slice(-6);
   conv.history.push({ role: "user", content: text });
   let reply = "";
   if (client) {
@@ -400,14 +398,19 @@ async function playerSays(text) {
     }
   }
   if (!reply.trim()) {
-    reply = localReply(r, m, text, false);
+    const local = localReply(r, m, text, false);
+    reply = local.text;
     npcSays(r, reply, token);
+    if (!local.understood && !client) {
+      $("dialogInfo").textContent = `${r.first} n'a pas compris. Le moteur local connaît surtout la vie du quartier ; `
+        + "pour des réponses libres à toutes vos questions, ajoutez une clé IA (panneau de droite).";
+    }
   }
   if (token !== conv?.token) return;
   conv.history.push({ role: "assistant", content: reply.trim() });
   remember(r, "npc", reply.trim());
   saveMemory();
-  if (/\b(au revoir|bonne (journee|soiree)|a plus|a bientot|salut a plus)\b/.test(n)) setTimeout(() => { if (conv?.token === token) endTalk(false); }, 2500);
+  if (said.bye) setTimeout(() => { if (conv?.token === token) endTalk(false); }, 2500);
 }
 $("send").onclick = () => playerSays($("line").value);
 $("bye").onclick = () => endTalk();

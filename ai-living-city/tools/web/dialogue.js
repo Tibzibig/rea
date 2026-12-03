@@ -1,8 +1,9 @@
 // Habitants de la page web et moteur de dialogue local (hors ligne).
-// Le moteur reconnaît l'intention de la phrase (salut, prénom, métier, question sur sa vie…), répond
-// selon la personnalité et la mémoire de l'habitant, et évite de répéter la même réponse.
+// Le moteur lit la phrase une seule fois (lirePhrase), reconnaît son sujet (prénom, âge, famille,
+// métier, un autre habitant, un lieu…) et répond selon la personnalité et la mémoire de l'habitant,
+// sans répéter la même réponse. Ce qu'il ne connaît pas, il le reprend avec les mots du joueur.
 
-export const normalize = (s) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[’`]/g, "'");
+export const normalize = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[’`]/g, "'");
 const pick = (r, key, list) => {
   r._used ||= {};
   const used = (r._used[key] ||= []);
@@ -12,12 +13,11 @@ const pick = (r, key, list) => {
   used.push(x);
   return x;
 };
-const fill = (s, m) => s.replace(/\{nom\}/g, m.playerName || "").replace(/ {2,}/g, " ");
 const PLACES = [
-  [/parc/, "Le parc ? Juste au coin du carrefour, avec les grands arbres."],
-  [/clinique|hopital|medecin|docteur/, "La clinique est un peu plus loin, après le parc."],
-  [/boulangerie|pain|croissant/, "La boulangerie Moreau est au coin de la rue. Suis l'odeur du pain chaud !"],
-  [/bibliotheque|livre/, "La bibliothèque est de l'autre côté du parc, dans le vieux bâtiment en briques."],
+  [/ parc /, "Le parc ? Juste au coin du carrefour, avec les grands arbres."],
+  [/ (clinique|hopital|medecin|docteur|pharmacie) /, "La clinique est un peu plus loin, après le parc."],
+  [/ (boulangerie|pain|croissants?|baguettes?) /, "La boulangerie Moreau est au coin de la rue. Suis l'odeur du pain chaud !"],
+  [/ (bibliotheque|livres?) /, "La bibliothèque est de l'autre côté du parc, dans le vieux bâtiment en briques."],
 ];
 
 export const RESIDENTS = [
@@ -110,51 +110,221 @@ export const RESIDENTS = [
   },
 ];
 
+// Sujets en plus de « answers » : réponses par sujet, ce que chacun pense des autres, sa spécialité.
+const MORE = {
+  nadia: {
+    tu: true, passion: "la mer",
+    age: ["J'ai trente-quatre ans. Les nuits de garde m'en donnent dix de plus !", "Trente-quatre ans. Et toi ?"],
+    family: ["Pas d'enfants pour l'instant. Mes parents habitent toujours la rue d'à côté.", "Je vis seule, mais avec Mme Roussel à côté, je ne m'ennuie jamais."],
+    home: ["J'habite juste là, au deuxième étage, au-dessus de l'ancienne épicerie de mes parents."],
+    plans: ["Ce soir ? Je suis de garde, comme presque tous les soirs.", "Ce week-end, je dors. Et si je me réveille, j'irai au parc."],
+    food: ["Le couscous de ma mère, sans hésiter. Et un croissant de chez Luc après une nuit de garde.", "Je mange souvent n'importe quoi à trois heures du matin… mais j'adore le couscous."],
+    likes: ["J'adore la mer. Je n'y vais jamais, mais j'en rêve.", "Mon temps libre ? Dormir ! Et lire des romans policiers."],
+    weather: ["Je ne sais même pas, je dormais ! Il fait beau ?", "Quand on travaille la nuit, le temps qu'il fait, c'est surtout froid ou pas froid."],
+    joke: ["Tu sais pourquoi les infirmières ont toujours un stylo ? Parce que les médecins perdent toujours le leur !", "Un patient m'a demandé si je dormais la journée. Je lui ai dit : « Seulement quand je travaille de nuit. »"],
+    help: ["Si tu es malade, passe à la clinique. Et bois de l'eau, c'est déjà la moitié du traitement !", "Dis-moi ce qui ne va pas, je t'écoute."],
+    me: ["Je te trouve sympa. Tu prends le temps de discuter, c'est rare.", "Tu as l'air quelqu'un de bien."],
+    sad: ["Oh… tu veux en parler ? Je suis infirmière, j'ai l'habitude d'écouter.", "Prends soin de toi. Une bonne nuit de sommeil, ça aide plus qu'on croit."],
+    why: ["Pourquoi ? Bonne question. Parfois il n'y a pas de raison, c'est la vie.", "Parce que c'est comme ça à Valmont !"],
+    ok: ["D'accord !", "Ça marche.", "Ah, je vois."],
+    knows: { luc: "Luc ? Le boulanger. Ses croissants me sauvent après chaque garde.", samira: "Samira, c'est la mémoire du quartier. Elle a eu mes parents comme élèves !", nadia: "C'est moi !" },
+    special: [[/ (malade|mal a|fievre|soign|sante|medicament|blesse|douleur|tousse) /, "Si tu as mal, passe à la clinique. Et si c'est grave, appelle le 15, ne traîne pas."],
+      [/ (nuit|garde|horaires?|dormir|dors|sommeil|fatigue) /, "Je travaille de nuit, de vingt heures à six heures. Le jour, j'essaie de dormir… quand le quartier me laisse."],
+      [/ (roussel|voisine) /, "Mme Roussel a quatre-vingt-sept ans. Je lui fais ses courses, et elle me raconte sa jeunesse."]],
+    offTopic: ["{Sujet} ? Ah, là tu me poses une colle. Moi, à part la clinique…", "{Sujet} ? Je n'y connais pas grand-chose. Demande à Samira, elle sait tout.", "Tu me parles de {sujet} ? Je n'ai pas d'avis, désolée. Raconte-moi, toi !"],
+  },
+  luc: {
+    tu: true, passion: "le pain aux noix",
+    age: ["Quarante et un ans, dont vingt devant le four !", "J'ai quarante et un ans. Je me lève à quatre heures, ça conserve !"],
+    family: ["J'ai deux enfants, Léo et Manon. Et ma femme, Claire, tient la caisse le samedi.", "Mes enfants préfèrent les croissants au pain. Je ne leur en veux pas."],
+    home: ["J'habite au-dessus de la boulangerie. Pratique, le trajet fait douze marches."],
+    plans: ["Ce soir je prépare la pâte, et au lit tôt : réveil à quatre heures.", "Le lundi, c'est fermé. Je vais pêcher au bord du canal."],
+    food: ["Mon pain aux noix avec du fromage. Rien ne bat ça.", "Un bon jambon-beurre, sur une baguette tradition. Simple et parfait."],
+    likes: ["La pêche, le lundi. Et le foot à la télé, quand je ne dors pas.", "Mon truc, c'est le pain aux noix. Et la pêche."],
+    weather: ["Il fait un temps à manger de la soupe avec du bon pain.", "Quand il fait humide, la pâte lève plus vite. Alors moi, la météo, je la sens au fournil !"],
+    joke: ["Tu sais ce que dit une baguette à une autre ? Rien, les baguettes ne parlent pas… mais elles croustillent !", "Mon pain est tellement bon que même les pigeons font la queue."],
+    help: ["Si tu as faim, passe à la boutique, je te fais un prix.", "Je ne sais pas faire grand-chose à part le pain, mais dis toujours."],
+    me: ["T'es un bon gars, toi. Passe à la boutique, je t'offre un croissant.", "Je t'aime bien. Tu poses des questions, c'est rare."],
+    sad: ["Allez, ça va passer. Viens, je t'offre un pain au chocolat.", "Courage ! Un bon goûter, et ça ira mieux."],
+    why: ["Pourquoi ? Parce que ! Comme dirait mon grand-père.", "Ça, faudrait demander à Samira, c'est elle la savante."],
+    ok: ["Ça marche !", "D'accord, l'ami.", "Ah ouais, je vois."],
+    knows: { nadia: "Nadia ? Elle travaille trop. Je lui garde toujours un croissant après sa garde.", samira: "Samira, c'était ma prof d'histoire ! Elle me fait encore peur, un peu.", luc: "C'est moi !" },
+    special: [[/ (prix|combien|cher|coute|euros?) /, "La baguette, un euro vingt. Le croissant, un euro dix. Et pour toi, le sourire est gratuit !"],
+      [/ (croissants?|baguettes?|pains?|patisseries?|gateaux?|chocolatine|pain au chocolat|brioche|tartes?|eclairs?) /, "Bien sûr ! Baguette, croissants, pains au chocolat, et le samedi mon pain aux noix. La baguette est à un euro vingt."],
+      [/ (farine|four|fournil|recette|levain|pate) /, "Le secret, c'est le levain et le temps. Ma pâte repose toute la nuit."],
+      [/ (cafe|terrasse) /, "Mon rêve, c'est un petit café juste à côté de la boulangerie, avec trois tables en terrasse."]],
+    offTopic: ["{Sujet} ? Euh… je ne suis que boulanger, moi !", "{Sujet} ? Aucune idée, l'ami. Demande à Samira, elle sait tout.", "Tu me parles de {sujet} ? Moi, à part le pain, je n'y connais rien !"],
+  },
+  samira: {
+    tu: false, passion: "les vieux livres",
+    age: ["Soixante-sept ans, jeune homme. Et je n'en ai pas honte !", "J'ai soixante-sept ans. On ne demande pas son âge à une dame… mais je vous pardonne."],
+    family: ["Mon mari, Ousmane, est décédé il y a cinq ans. J'ai une fille à Lyon et deux petits-enfants.", "Ma fille vit à Lyon. Mes petits-enfants viennent l'été."],
+    home: ["J'habite la maison aux volets bleus, près du parc, depuis quarante ans."],
+    plans: ["Ce soir, je relis un vieux livre sur Valmont.", "Samedi, j'organise une visite des vieilles rues. Vous êtes le bienvenu."],
+    food: ["Le thiéboudienne de ma mère. Et le pain de Luc, évidemment.", "J'aime la cuisine de mon enfance, au Sénégal. Le mafé surtout."],
+    likes: ["Les livres, l'histoire, et les gens qui posent des questions.", "J'aime me promener et deviner l'âge des maisons."],
+    weather: ["Le temps ? Il y a cent ans, il a neigé en juin à Valmont. Alors aujourd'hui, ça va.", "Un temps parfait pour lire au parc."],
+    joke: ["Un élève m'a dit un jour que l'histoire ne servait à rien. Il est devenu historien.", "Savez-vous pourquoi les livres d'histoire sont tristes ? Ils ont trop de problèmes… et de dates !"],
+    help: ["Je peux vous aider pour l'histoire, la lecture ou les devoirs. Pour le reste, Nadia est plus utile.", "Dites-moi ce qui vous tracasse."],
+    me: ["Vous me paraissez curieux et bien élevé. Ce sont deux qualités rares.", "Je vous trouve sympathique, jeune homme."],
+    sad: ["Allons, ça passera. Tout passe, l'histoire me l'a appris.", "Venez marcher au parc avec moi, ça fait du bien de parler."],
+    why: ["Pourquoi ? Toute bonne question commence par là.", "Il y a toujours une raison, il suffit de chercher dans l'histoire."],
+    ok: ["Fort bien.", "Je vois.", "Entendu."],
+    knows: { nadia: "Nadia ? J'ai eu ses parents comme élèves. C'est une fille en or.", luc: "Luc était mon élève. Pas très attentif, mais quel pain il fait aujourd'hui !", samira: "C'est moi-même !" },
+    special: [[/ (histoire|autrefois|ancien|avant|siecle|guerre|marche aux chevaux) /, "Ce parc était un marché aux chevaux il y a cent ans. Et la rue principale s'appelait rue du Moulin."],
+      [/ (livres?|lire|lecture|roman|lis) /, "Je lis tous les jours. En ce moment, un livre sur l'histoire des quartiers de France."],
+      [/ (ecole|college|eleves?|devoirs|prof|enseign) /, "J'ai enseigné quarante ans au collège. Aujourd'hui j'aide les collégiens à faire leurs devoirs, le mercredi."],
+      [/ (senegal|afrique|dakar) /, "Je suis née à Dakar. Je suis venue en France à vingt ans pour mes études."]],
+    offTopic: ["{Sujet} ? Voilà une question que je ne me suis jamais posée.", "{Sujet} ? Je ne suis pas certaine de pouvoir vous répondre. Que voulez-vous savoir exactement ?", "Vous me parlez de {sujet} ? Je n'y connais pas grand-chose, j'en ai peur."],
+  },
+};
+for (const r of RESIDENTS) {
+  // Les champs de la fiche à part ; tout le reste rejoint les réponses par sujet (r.answers).
+  const { tu, passion, knows, special, offTopic, plans, ...topics } = MORE[r.id];
+  Object.assign(r, { tu, passion, knows, special, offTopic, plans });
+  Object.assign(r.answers, topics);
+}
+
+// ------------------------------------------------------------------ lecture de la phrase
+// Mots sans accents ni ponctuation, entourés d'espaces : « Comment tu t'appelles ? » -> " comment tu t appelles "
+const words = (text) => " " + normalize(text).replace(/[^a-z0-9]+/g, " ").trim() + " ";
+const STOP = new Set(("le la les l un une des de du d au aux a j je tu il elle on nous vous ils elles me m te t se s ma ta sa mon ton son "
+  + "mes tes ses vos votre nos notre est es suis c ce ca cela quoi qui que qu quel quelle quels quelles comment pourquoi ou quand "
+  + "combien et en dans pour sur avec pas ne n y fais fait faire peux peut veux sais connais connaissez penses pense pensez dis "
+  + "aimes aime aimez parle parles parlez moi toi lui raconte racontez donc alors bien tres trop plus oui non hein bon ben euh "
+  + "est-ce as avez sont etes connais-tu sais-tu t'as tas ya il-y-a si").split(" "));
+const ARTICLES = new Set("le la les l un une du des au aux mon ton son ma ta sa mes tes ses votre vos".split(" "));
+// Point de vue de l'habitant : « ton chien » devient « mon chien », et l'inverse.
+const swap = (w, tu) => ({ ton: "mon", ta: "ma", tes: "mes", votre: "mon", vos: "mes", mon: tu ? "ton" : "votre",
+  ma: tu ? "ta" : "votre", mes: tu ? "tes" : "vos", toi: "moi", moi: tu ? "toi" : "vous", te: "me", me: tu ? "te" : "vous" })[w.toLowerCase()] || w;
+
+// Le sujet de la phrase, avec les mots du joueur : « tu connais le foot ? » -> « le foot ».
+function topicOf(text, tu) {
+  const toks = text.replace(/[?!.…;:,"«»()]/g, " ").split(/\s+|(?<=['’])/).filter(Boolean);
+  const plain = toks.map((t) => normalize(t).replace(/['’]$/, ""));
+  let i = plain.findIndex((t, k) => ARTICLES.has(t) && k + 1 < plain.length && !STOP.has(plain[k + 1]));
+  if (i < 0) i = plain.findIndex((t) => !STOP.has(t));
+  if (i < 0) return "";
+  return toks.slice(i, i + 6).map((t) => swap(t, tu)).join(" ").replace(/(['’]) /g, "$1").trim();
+}
+
+// Ce que la phrase apprend sur le joueur, lu une seule fois pour le moteur local et pour Claude.
+const BYE = / (au revoir|bonne (journee|soiree|nuit)|a plus|a bientot|a demain|ciao|bye|je dois y aller|je m en vais) /;
+export function lirePhrase(text) {
+  const w = words(text);
+  const nm = text.match(/(?:je m['’ ]?appelle|mon (?:pré|pre)?nom (?:c['’ ]?est|est)|moi c['’ ]?est)\s+([A-Za-zÀ-ÿ-]{2,20})/i);
+  const fact = text.match(/(?:je (?:suis|travaille|vis|habite|aime|adore|déteste|deteste)|j['’ ](?:aime|adore|habite))\b[^.!?]{3,60}/i);
+  return {
+    w,
+    name: nm ? nm[1][0].toUpperCase() + nm[1].slice(1) : "",
+    kind: / (idiot|imbecile|nul|con|conne|degage|ta gueule|moche|stupide|je te deteste|je vous deteste) /.test(w) ? "insult"
+      : / (merci|sympa|gentil|gentille|genial|super|bravo|adorable|tu es (belle|beau|drole)|vous etes (belle|beau|drole)) /.test(w) ? "nice" : "",
+    fact: fact ? fact[0] : "",
+    bye: BYE.test(w),
+  };
+}
+
 const INTENTS = [
-  ["bye", /\b(au revoir|bonne (journee|soiree|nuit)|a plus|a bientot|ciao|bye)\b/],
-  ["insult", /\b(idiot|imbecile|nul|con|conne|deteste|degage|ta gueule|moche|stupide)\b/],
-  ["thanks", /\bmerci\b/],
-  ["compliment", /\b(sympa|gentil|gentille|genial|super|bravo|j'adore|tu es (belle|beau|drole)|vous etes (belle|beau|drole))\b/],
-  ["myname", /(je m'appelle|mon (pre)?nom (c'est|est)|moi c'est)\s+\S+/],
-  ["remember", /(souviens|rappelles|rappelez|on s'est deja|on se connait|tu me connais|vous me connaissez)/],
-  ["name", /(comment (tu t'appelles|vous vous appelez|t'appelles)|ton nom|votre nom|qui es[- ]tu|tu es qui|vous etes qui|qui etes[- ]vous)/],
-  ["feel", /(ca va|comment (tu vas|vas[- ]tu|allez[- ]vous|vous allez)|la forme|bien dormi)/],
-  ["now", /(en ce moment|tu fais quoi la|qu'est[- ]ce que tu fais|vous faites quoi la|tu vas ou|vous allez ou|aujourd'hui)/],
-  ["job", /(travail|metier|boulot|profession|tu fais quoi dans la vie|vous faites quoi dans la vie|tu bosses)/],
-  ["life", /(raconte|ta vie|votre vie|histoire|parle[- ]moi de toi|parlez[- ]moi de vous|d'ou (tu viens|venez[- ]vous)|famille|enfants)/],
-  ["news", /(quoi de neuf|des nouvelles|le quartier|ragot|potin|il se passe quoi)/],
-  ["where", /(ou est|ou se trouve|c'est ou|comment (on va|aller)|ou je peux)/],
-  ["greet", /\b(bonjour|salut|coucou|bonsoir|hello|yo|hey)\b/],
+  ["bye", BYE],
+  ["insult", / (idiot|imbecile|nul|con|conne|degage|ta gueule|moche|stupide|je te deteste|je vous deteste) /],
+  ["myname", / (je m appelle|mon (pre)?nom (c est|est)|moi c est) \S/],
+  ["remember", / (souviens|rappelles|rappelez|on s est deja|on se connait|tu me connais|vous me connaissez) /],
+  ["name", / (comment (tu t appelles|t appelles|vous vous appelez|tu t appel|tu t apelle)|t appelles comment|ton (pre)?nom|votre (pre)?nom|qui es tu|tu es qui|t es qui|vous etes qui|qui etes vous|c est quoi ton nom) /],
+  ["age", / (quel age|ton age|votre age|tu as quel|t as quel|vous avez quel|tu as combien d annees|ne en|nee en) /],
+  ["people", / (nadia|luc|samira) /],
+  ["special", null],
+  ["me", / (tu m aimes|tu me trouves|vous me trouvez|penses de moi|pense de moi|penses quoi de moi|pensez de moi|tu m apprecies) /],
+  ["sad", / (je suis (triste|fatigue|fatiguee|malade|perdu|perdue|seul|seule|deprime)|j ai peur|je m ennuie|ca va pas|ca ne va pas|pas le moral) /],
+  ["family", / (enfants?|famille|marie|mariee|mari|femme|epoux|copain|copine|celibataire|parents|frere|soeur|petits enfants) /],
+  ["home", / (tu habites|vous habitez|tu vis ou|vous vivez ou|ta maison|votre maison|chez toi|chez vous|ton appart) /],
+  ["where", / (ou est|ou se trouve|c est ou|ou il y a|comment (on va|aller|je vais)|ou je peux|ou trouver|je cherche) /],
+  ["feel", / (ca va|comment tu vas|comment vas tu|comment allez vous|vous allez bien|tu vas bien|la forme|bien dormi|en forme) /],
+  ["plans", / (ce soir|demain|ce week end|weekend|week end|vacances|tes projets|vos projets|apres le travail|lundi|samedi|dimanche) /],
+  ["weather", / (meteo|il fait beau|il pleut|pluie|soleil|froid|chaud|neige|temps qu il fait|quel temps) /],
+  ["job", / (travail|travailles|travaillez|metier|boulot|profession|dans la vie|tu bosses|ton job|emploi) /],
+  ["now", / (en ce moment|tu fais quoi|qu est ce que tu fais|que fais tu|vous faites quoi|que faites vous|aujourd hui|maintenant|tu vas ou|vous allez ou) /],
+  ["food", / (manger|mange|plat|cuisine|faim|repas|dessert|nourriture|gourmand) /],
+  ["likes", / (tu aimes|vous aimez|t aimes|prefere|preferes|preferez|passion|loisirs?|hobby|temps libre|aimes faire|aimez faire|passe temps) /],
+  ["news", / (quoi de neuf|des nouvelles|le quartier|ragots?|potins?|il se passe quoi|quoi de nouveau) /],
+  ["joke", / (blague|drole|rigoler|rire|fais moi rire) /],
+  ["life", / (raconte|ta vie|votre vie|histoire|parle moi de toi|parlez moi de vous|d ou (tu viens|venez vous)|qui es tu vraiment) /],
+  ["help", / (aide|aider|conseil|besoin|probleme|tu peux m|vous pouvez m) /],
+  ["thanks", / merci /],
+  ["compliment", / (sympa|gentil|gentille|genial|super|bravo|adorable|j adore parler|tu es (belle|beau|drole)|vous etes (belle|beau|drole)) /],
+  ["why", /^ pourquoi /],
+  ["greet", / (bonjour|salut|coucou|bonsoir|hello|yo|hey|wesh) /],
+  ["ok", /^ (oui|non|ok|okay|d accord|ah|ah bon|cool|bien|top|exactement|voila|je vois|moi aussi|moi non plus) $/],
 ];
 
+// Le joueur parle de lui : l'habitant reprend ses mots.
+const ABOUT_ME = [
+  [/\bj['’ ]?(?:aime|adore) (?:bien )?(.+)/i, (x, r) => r.tu ? [`Tu aimes ${x} ? Je retiens ! Moi, c'est plutôt ${r.passion}.`, `Ah, ${x} ! Bon choix.`] : [`Vous aimez ${x} ? Je m'en souviendrai. Moi, ce sont plutôt ${r.passion}.`, `${cap(x)}, vraiment ? Voilà qui est intéressant.`]],
+  [/\bje (?:deteste|déteste|n['’ ]?aime pas) (.+)/i, (x, r) => r.tu ? [`Tu n'aimes pas ${x} ? Chacun ses goûts !`] : [`Vous n'aimez pas ${x} ? Chacun ses goûts.`]],
+  [/\bje travaille (.+)/i, (x, r) => r.tu ? [`Tu travailles ${x} ? Ça doit être intéressant. Ça te plaît ?`] : [`Vous travaillez ${x} ? Passionnant. Cela vous plaît ?`]],
+  [/\bj['’ ]?habite (.+)/i, (x, r) => r.tu ? [`Tu habites ${x} ? Alors on se croisera souvent !`] : [`Vous habitez ${x} ? Alors nous serons voisins.`]],
+  [/\bje suis (.+)/i, (x, r) => r.tu ? [`Tu es ${x} ? Je ne l'aurais pas deviné !`, `Ah, ${x} ! Raconte-moi.`] : [`Vous êtes ${x} ? Racontez-moi donc.`]],
+];
+// « parles de le foot » -> « parles du foot », « de un chien » -> « d'un chien ».
+const grammar = (s) => s.replace(/\bde (le|les|au|aux|un|une) /g, (_, a) => ({ le: "du ", les: "des ", au: "du ", aux: "des ", un: "d'un ", une: "d'une " })[a]);
+const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+const meToYou = (x, tu) => x.replace(/[.!?…]+$/, "").split(/\s+/).map((t) => swap(t, tu)).join(" ").trim();
+
+// Réponse de l'habitant. understood=false : il n'a pas reconnu le sujet et répond de façon générale.
 export function localReply(r, m, text, opening) {
   const A = r.answers;
   const nom = m.playerName ? " " + m.playerName : "";
-  const f = (s) => fill(s.replace(/\{nom\}/g, nom), m);   // « Salut{nom} ! » -> « Salut Alex ! » ou « Salut ! »
+  const f = (s) => s.replace(/\{nom\}/g, nom).replace(/ {2,}/g, " ");
+  const say = (s, understood = true) => ({ text: f(s), understood });
   if (opening) {
-    if (m.affinity < -10) return f(pick(r, "cold", ["Ah… c'est vous.", "Encore vous ? Qu'est-ce que vous voulez ?"]));
-    return f(pick(r, m.met ? "again" : "first", m.met ? A.again : A.first));
+    if (m.affinity < -10) return say(pick(r, "cold", r.tu ? ["Ah… c'est toi.", "Encore toi ? Qu'est-ce que tu veux ?"] : ["Ah… c'est vous.", "Encore vous ? Qu'est-ce que vous voulez ?"]));
+    return say(pick(r, m.met ? "again" : "first", m.met ? A.again : A.first));
   }
-  const n = normalize(text);
-  const intent = (INTENTS.find(([, re]) => re.test(n)) || ["other"])[0];
-  switch (intent) {
-    case "myname":
-      return m.playerName ? f(pick(r, "nice", [`Enchanté${r.gender === "f" ? "e" : ""}, ${m.playerName} !`, `${m.playerName}, je retiens. Ravi${r.gender === "f" ? "e" : ""} de vous connaître.`]))
-        : f(pick(r, "nice", ["Enchanté !", "Ravi de vous connaître !"]));
-    case "now": {
-      const h = new Date().getHours();
-      return f(r.dayMe[h < 7 ? 3 : h < 12 ? 0 : h < 18 ? 1 : h < 22 ? 2 : 3]);
+  const w = words(text);
+  for (const [intent, re] of INTENTS) {
+    if (intent === "special") {
+      const hit = r.special.find(([sre]) => sre.test(w));
+      if (hit) return say(hit[1]);
+      continue;
     }
-    case "where": {
-      const place = PLACES.find(([re]) => re.test(n));
-      return f(place ? place[1] : pick(r, "where", A.where));
+    if (!re.test(w)) continue;
+    switch (intent) {
+      case "myname": {
+        const e = r.gender === "f" ? "e" : "";
+        return say(m.playerName ? pick(r, "nice", r.tu ? [`Enchanté${e}, ${m.playerName} !`, `${m.playerName}, je retiens. Ravi${e} de te connaître.`]
+          : [`Enchanté${e}, ${m.playerName}.`, `${m.playerName}… je retiens. Ravi${e} de vous connaître.`]) : (r.tu ? "Enchanté !" : "Enchanté."));
+      }
+      case "people": {
+        const who = ["nadia", "luc", "samira"].find((id) => w.includes(` ${id} `));
+        return say(r.knows[who]);
+      }
+      case "now": {
+        const h = new Date().getHours();
+        return say(r.dayMe[h < 7 ? 3 : h < 12 ? 0 : h < 18 ? 1 : h < 22 ? 2 : 3]);
+      }
+      case "where": {
+        const place = PLACES.find(([pre]) => pre.test(w));
+        if (place) return say(place[1]);
+        break;                                               // lieu inconnu : on cherche un autre sujet
+      }
+      case "plans": return say(r.plans[/ (ce soir|demain|apres le travail) /.test(w) ? 0 : 1]);
+      case "bye": return say(pick(r, "bye", r.bye));
+      default: {
+        if (A[intent]) return say(pick(r, intent, A[intent]));
+      }
     }
-    case "bye": return f(pick(r, "bye", r.bye));
-    case "other": {
-      if (/\?\s*$/.test(text)) return f(pick(r, "unknown", A.unknown));
-      return f(pick(r, "chat", A.chat));
-    }
-    default:
-      return f(pick(r, intent, A[intent] || A.chat));
   }
+  // La spécialité d'un autre habitant : on y renvoie le joueur.
+  const expert = RESIDENTS.find((o) => o !== r && o.special.some(([sre]) => sre.test(w)));
+  if (expert) return say(r.tu ? `Ça, c'est ${expert.first} qu'il faut aller voir. ${cap(expert.job)}, ${expert.gender === "f" ? "elle" : "il"} saura te répondre !`
+    : `Pour cela, allez voir ${expert.first}. ${cap(expert.job)}, ${expert.gender === "f" ? "elle" : "il"} vous répondra mieux que moi.`);
+  for (const [re, make] of ABOUT_ME) {
+    const hit = text.match(re);
+    if (hit) return say(pick(r, "aboutme", make(meToYou(hit[1], r.tu), r)));
+  }
+  const sujet = topicOf(text, r.tu);
+  const question = /\?\s*$/.test(text) || /^ (combien|comment|pourquoi|quand|ou|qui|quel|quelle|quels|quelles|est ce|c est quoi|qu est|tu|vous|t as|as tu|avez vous|connais|sais|peux|pouvez) /.test(w);
+  if (sujet && sujet.length < 50 && question) {
+    return say(grammar(pick(r, "offTopic", r.offTopic).replace(/\{Sujet\}/g, cap(sujet)).replace(/\{sujet\}/g, sujet)), false);
+  }
+  return say(pick(r, "chat", A.chat), false);
 }
