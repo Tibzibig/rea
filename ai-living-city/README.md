@@ -74,6 +74,18 @@ python tools/export_viewer.py "chemin/vers/le_personnage.fbx"
 
 Cette commande crée `humans/meshy_m/habitant.html`. Ouvrez ce fichier d'un double-clic : vous pouvez tourner autour du personnage, zoomer sur son visage et lancer chacune de ses 16 animations. La page fonctionne sans Internet. La première fois, la commande a besoin de Node.js pour préparer la page.
 
+**Pour se promener dans Valmont et parler aux habitants dans un navigateur** :
+
+```
+python tools/export_viewer.py "chemin/vers/le_personnage.fbx" --city
+```
+
+Cette commande crée `humans/meshy_m/valmont.html`. Ouvrez-le d'un double-clic, déplacez Florian (ZQSD ou WASD, Maj pour courir), approchez-vous d'un habitant et appuyez sur **E** (ou cliquez sur son nom à droite). La caméra se place près des deux personnages, l'habitant vous regarde et fait des gestes, ses paroles s'affichent en sous-titre et dans une bulle au-dessus de sa tête.
+
+- **Écrire ou parler** : tapez votre phrase puis Entrée, ou cliquez sur « Parler » pour utiliser le micro. Le micro et la voix des habitants marchent dans Chrome ou Edge ; la dictée de Chrome a besoin d'Internet.
+- **Réponses** : sans rien régler, les habitants répondent avec un moteur local, sans Internet. Pour qu'ils répondent librement à tout, ouvrez « Réponses libres par IA » et collez une clé API Anthropic. Les appels sont facturés sur votre compte, et la clé reste dans ce navigateur.
+- **Mémoire** : chaque habitant retient votre prénom et vos conversations dans ce navigateur. « Tout oublier » efface tout.
+
 Le fichier vient d'un générateur de personnages en ligne (Meshy). Avant de partager ou de vendre le jeu avec ce personnage, vérifiez que votre licence vous y autorise, et que le visage ne ressemble pas à une personne réelle.
 
 Détails techniques : `tools/import_character.py --help` décrit les options (nom, taille, sexe, taille des textures). `python tools/showcase_resident.py dossier_de_sortie` suit cet habitant dans la ville et prend des captures. Avec `--bench`, il mesure le temps d'image.

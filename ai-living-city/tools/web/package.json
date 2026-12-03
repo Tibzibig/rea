@@ -1,9 +1,11 @@
 {
   "name": "livingcity-viewer",
   "private": true,
-  "description": "Visionneuse web des habitants importés (compilée en un seul fichier HTML par tools/export_viewer.py)",
+  "description": "Visionneuse web des habitants import\u00e9s (compil\u00e9e en un seul fichier HTML par tools/export_viewer.py)",
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "esbuild": "0.24.0",
     "three": "0.170.0"
-  }
+  },
+  "type": "module"
 }

@@ -186,19 +186,24 @@ def build_glb(sk: mh.Skeleton, part: export.Part, ground: float, baked: dict, te
     return struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body
 
 
-def bundle_js() -> str:
-    """Compile tools/web/viewer.js et three.js en un seul script (installe three et esbuild au besoin)."""
-    if not os.path.isdir(os.path.join(WEB_DIR, "node_modules", "three")):
-        subprocess.run(["npm", "install", "--no-audit", "--no-fund"], cwd=WEB_DIR, check=True)
-    out = subprocess.run(["npx", "esbuild", "viewer.js", "--bundle", "--minify", "--format=iife", "--log-level=warning"],
+def bundle_js(entry: str = "viewer.js") -> str:
+    """Compile une page de tools/web (viewer.js ou city.js) et ses bibliothèques en un seul script.
+    Installe les dépendances de tools/web/package-lock.json au premier lancement."""
+    if not os.path.isdir(os.path.join(WEB_DIR, "node_modules", "@anthropic-ai", "sdk")):
+        subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=WEB_DIR, check=True)
+    out = subprocess.run(["npx", "esbuild", entry, "--bundle", "--minify", "--format=iife", "--log-level=warning"],
                          cwd=WEB_DIR, check=True, capture_output=True, text=True)
     return out.stdout
 
 
-def write_html(glb: bytes, out_path: str, info: dict, js: str | None = None) -> int:
-    with open(os.path.join(WEB_DIR, "viewer.html"), encoding="utf-8") as f:
+PAGES = {"viewer": ("viewer.html", "viewer.js"), "city": ("city.html", "city.js")}
+
+
+def write_html(glb: bytes, out_path: str, info: dict, js: str | None = None, page_kind: str = "viewer") -> int:
+    template, entry = PAGES[page_kind]
+    with open(os.path.join(WEB_DIR, template), encoding="utf-8") as f:
         page = f.read()
-    js = (js or bundle_js()).replace("</script", "<\\/script")
+    js = (js or bundle_js(entry)).replace("</script", "<\\/script")
     page = page.replace("/*INFO*/null", json.dumps(info, ensure_ascii=False))
     page = page.replace("/*GLB*/", base64.b64encode(glb).decode())
     page = page.replace("/*BUNDLE*/", js)

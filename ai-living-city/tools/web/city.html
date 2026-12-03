@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Valmont — ville vivante</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #1d2430; }
+  body { display: flex; background: #eef1f5; overflow: hidden; }
+  #view { flex: 1; position: relative; min-width: 0; }
+  #status { position: absolute; inset: 0; display: grid; place-items: center; font-size: 18px; pointer-events: none;
+            text-shadow: 0 1px 2px #fff; }
+  #hint { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); background: rgba(16,22,30,.78); color: #fff;
+          padding: 9px 16px; border-radius: 20px; font-size: 15px; display: none; pointer-events: none; }
+  #bubbles { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .bubble { position: absolute; transform: translate(-50%, -100%); max-width: 280px; background: #fff; color: #1d2430;
+            padding: 8px 12px; border-radius: 14px; font-size: 14px; line-height: 1.35; box-shadow: 0 3px 12px rgba(0,0,0,.25);
+            transition: opacity .3s; }
+  .bubble::after { content: ""; position: absolute; left: 50%; bottom: -8px; margin-left: -8px; border: 8px solid transparent;
+                   border-top-color: #fff; border-bottom: 0; }
+  .bubble.me { background: #dfeaff; }
+  .bubble.me::after { border-top-color: #dfeaff; }
+  .bubble b { display: block; font-size: 12px; color: #5b6574; margin-bottom: 2px; }
+  #dialog { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 20px 18px;
+            background: linear-gradient(transparent, rgba(10,14,20,.82) 30%); color: #fff; display: none; }
+  #subtitle { font-size: 19px; line-height: 1.4; min-height: 54px; margin-bottom: 10px; text-shadow: 0 1px 3px #000; }
+  #subtitle .who { color: #ffd27a; font-weight: 600; }
+  #subtitle .thinking { color: #c9d3df; font-style: italic; }
+  #say { display: flex; gap: 8px; }
+  #say input { flex: 1; font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 10px; border: 0; }
+  #say button { font: inherit; font-size: 15px; padding: 10px 14px; border-radius: 10px; border: 0; cursor: pointer; background: #2f6fde; color: #fff; }
+  #say button.secondary { background: #4a5563; }
+  #mic.listening { background: #d64545; }
+  #mic:disabled { opacity: .45; cursor: not-allowed; }
+  #dialogInfo { font-size: 12.5px; color: #c9d3df; margin-top: 7px; }
+  aside { width: 300px; padding: 16px; overflow-y: auto; background: #fff; border-left: 1px solid #d9dee6; }
+  h1 { font-size: 20px; margin: 0 0 2px; }
+  .sub { color: #5b6574; font-size: 14px; margin-bottom: 10px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #5b6574; margin: 18px 0 8px; }
+  aside button { font: inherit; font-size: 14px; padding: 8px 6px; border: 1px solid #c9d0da; border-radius: 8px; background: #f6f8fa; cursor: pointer; }
+  aside button:hover { background: #e9eef4; }
+  aside button.on { background: #2f6fde; border-color: #2f6fde; color: #fff; }
+  #residentList button { width: 100%; margin: 3px 0; text-align: left; padding: 8px 10px; }
+  #residentList small { color: #5b6574; }
+  #anims { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .note { font-size: 12.5px; color: #5b6574; line-height: 1.45; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 14px; }
+  .row input[type=text], .row input[type=password] { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 6px 8px;
+                         border: 1px solid #c9d0da; border-radius: 6px; }
+  #aiState { font-weight: 600; }
+  details summary { cursor: pointer; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #5b6574; margin: 18px 0 8px; }
+  @media (max-width: 760px) { body { flex-direction: column; } aside { width: 100%; height: 40%; border-left: 0; } }
+</style>
+</head>
+<body>
+<div id="view">
+  <div id="bubbles"></div>
+  <div id="status">Chargement de Valmont…</div>
+  <div id="hint"></div>
+  <div id="dialog">
+    <div id="subtitle"></div>
+    <div id="say">
+      <button id="mic" title="Parler au micro">🎤 Parler</button>
+      <input id="line" type="text" placeholder="Écrivez votre phrase puis Entrée…" autocomplete="off">
+      <button id="send">Envoyer</button>
+      <button id="bye" class="secondary">Terminer</button>
+    </div>
+    <div id="dialogInfo"></div>
+  </div>
+</div>
+<aside>
+  <h1 id="title"></h1>
+  <div class="sub" id="sub"></div>
+  <div class="note"><b>Se déplacer :</b> ZQSD (AZERTY) / WASD (QWERTY) ou flèches · Maj : courir · souris : tourner la caméra.<br>
+    <b>Parler :</b> approchez-vous d'un habitant et appuyez sur <b>E</b>, ou cliquez sur son nom ci-dessous.
+    Parlez au micro ou écrivez ; il vous répond à voix haute. Échap pour terminer.</div>
+  <h2>Habitants de Valmont</h2>
+  <div id="residentList"></div>
+  <h2>Réponses des habitants</h2>
+  <div class="note">Moteur utilisé : <span id="aiState"></span></div>
+  <details id="aiBox">
+    <summary>Réponses libres par IA (Claude)</summary>
+    <div class="note">Sans clé, les habitants répondent avec le moteur local, sans Internet. Avec une clé API Anthropic,
+      ils répondent librement à tout ce que vous dites (Internet nécessaire, appels facturés sur votre compte).
+      La clé reste dans ce navigateur, sur cet ordinateur.</div>
+    <div class="row"><input id="apiKey" type="password" placeholder="Clé API (sk-ant-…)"></div>
+    <div class="row">Modèle <input id="model" type="text"></div>
+    <div class="row"><button id="saveKey">Enregistrer</button><button id="forgetKey">Oublier la clé</button></div>
+  </details>
+  <details>
+    <summary>Mémoire des habitants</summary>
+    <div class="note" id="memoryView"></div>
+    <div class="row"><button id="forget">Tout oublier</button></div>
+  </details>
+  <details>
+    <summary>Gestes de Florian</summary>
+    <div id="anims"></div>
+  </details>
+  <details>
+    <summary>Immeubles</summary>
+    <button id="importModels" style="width:100%">Importer un immeuble (.glb)</button>
+    <input id="modelFiles" type="file" accept=".glb" multiple hidden>
+  </details>
+  <div class="note" style="margin-top:16px" id="limits"></div>
+</aside>
+<script>window.RESIDENT_INFO = /*INFO*/null;</script>
+<script type="application/octet-stream" id="glb">/*GLB*/</script>
+<script>/*BUNDLE*/</script>
+</body>
+</html>
